@@ -3,13 +3,14 @@ import { SDK } from '../components/SDK';
 import { ActiveValidationsProvider } from '../contexts/ActiveValidationsContext';
 import { ThemeProvider } from '../theme/theme';
 import type { SDKInitOptions } from '../types-init';
+import { consumeRedirectParams as consumeUrlRedirectParams } from './redirectParams';
 // NOTE: the tailwind stylesheet import lives in the `sdk.tsx` thin
 // wrapper (the styled-bundle entry), NOT here. The headless entry
 // (`sdk-headless.tsx`) re-exports this same core without the
 // stylesheet so customers driving their own UI via the renderXxx
 // callbacks aren't forced to ship our ~50 KB of Tailwind output.
 
-const VERSION = '0.8.7';
+const VERSION = '0.8.8';
 
 const ORIGIN_POLICY_DOCS_URL =
   'https://developers.tpastream.com/connect/origin-policy';
@@ -154,25 +155,13 @@ const normalizeOptions = (opts: SDKInitOptions): SDKInitOptions => {
 };
 
 /**
- * Pull the post-redirect query params the Patient Access API flow
- * relies on:
- *
- *  - `?accessToken=…` — minted by app.tpastream.com after the carrier
- *    redirect completes; consumed on first read (single-use). Takes
- *    precedence over the `connectAccessToken` init option since it's
- *    the freshest value.
- *  - `?forceTPAStreamSdkEnd=1` — flag set by the redirect URL the SDK
- *    constructs in setStep4 when `enablePatientAccessAPISinglePage` is
- *    true. Flags the single-page PAA OAuth return; the SDK shows a
- *    "Connected" toast and lands on the carrier picker (see
- *    `interopReturn` in SDK.tsx) rather than the full end widget.
- *
- * Both are stripped from the URL via history.replaceState so a refresh
- * doesn't re-trigger them AND the back button can't restore the
- * token-bearing URL. The strip happens regardless of whether the value
- * was actually applied — leaving `?accessToken=…` in the address bar
- * after a successful redirect would leak it to anything that logs
- * window.location.
+ * Pull the post-redirect params the Patient Access API flow relies on
+ * (see `redirectParams.ts`): an `accessToken` in the fragment or the
+ * legacy query string, which takes precedence over the
+ * `connectAccessToken` init option, and the `?forceTPAStreamSdkEnd=1`
+ * single-page return flag, which shows a "Connected" toast and lands on
+ * the carrier picker (see `interopReturn` in SDK.tsx). Both are stripped
+ * from the URL whether or not they are used.
  */
 const consumeRedirectParams = (): {
   accessToken: string | null;
@@ -186,28 +175,7 @@ const consumeRedirectParams = (): {
       interopReturnPayer: null
     };
   }
-  const search = new URLSearchParams(window.location.search);
-  const accessToken = search.get('accessToken');
-  const shouldForceEnd = !!search.get('forceTPAStreamSdkEnd');
-  let mutated = false;
-  if (accessToken) {
-    search.delete('accessToken');
-    mutated = true;
-  }
-  if (shouldForceEnd) {
-    search.delete('forceTPAStreamSdkEnd');
-    mutated = true;
-  }
-  if (mutated) {
-    const qs = search.toString();
-    const newUrl =
-      window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash;
-    // replaceState (not pushState) so the back button can't return to
-    // the original URL containing ?accessToken=… — that token is
-    // single-use and shouldn't be reachable via history navigation
-    // (browser autofill, address bar, referrer leak, etc.).
-    window.history.replaceState(null, '', newUrl);
-  }
+  const { accessToken, shouldForceEnd } = consumeUrlRedirectParams(window);
 
   // Pull (and clear) the carrier the single-page PAA flow stashed before
   // redirecting to the carrier. Only consume it on an actual OAuth return
@@ -257,8 +225,8 @@ const StreamConnect = (options: SDKInitOptions) => {
   }
 
   // Consume + strip the post-redirect params FIRST, before any early
-  // return. consumeRedirectParams() strips ?accessToken= /
-  // ?forceTPAStreamSdkEnd= from the URL via replaceState; we must do that
+  // return. consumeRedirectParams() strips accessToken (fragment or query)
+  // and ?forceTPAStreamSdkEnd= from the URL via replaceState; we must do that
   // even when we're about to refuse to mount on an insecure context, or a
   // single-use access token would linger in the address bar / history.
   const { accessToken, shouldForceEnd, interopReturnPayer } =

@@ -178,22 +178,27 @@ hook is that the member loses any in-progress credential entry.
 
 ## Mid-session token refresh (Patient Access API redirect)
 
-After a Patient Access API redirect completes, `app.tpastream.com`
-appends a fresh `?accessToken=...` query parameter to the return
-URL. The 0.8 SDK reads it automatically on init and uses it for the
-rest of the session, overriding any stale `connectAccessToken` baked
-into the page. The token is stripped from the URL via
-`history.replaceState` so it doesn't end up in the browser history
-or address bar.
+`app.tpastream.com` does not put a connect access token on the URL
+it returns the member to after a Patient Access API sign-in. A token
+in a URL reaches the host's web server logs and any script that reads
+the address, so the session continues on the `connectAccessToken`
+your page passes at init, renewed by the rolling
+`X-Set-Connect-Access-Token` header. The return is an ordinary load
+of your page, so it gets the `connectAccessToken` your page passes on
+every load.
+
+The SDK still accepts a token on the URL, for integrations that put
+one there themselves: `#accessToken=...` in the fragment (from 0.8.8;
+a fragment is never sent to your web server) or `?accessToken=...` in
+the query string. It uses that token in place of `connectAccessToken`
+and strips it from the URL via `history.replaceState`.
 
 Note: `replaceState` runs after the SDK script loads, so any
 resources or third-party scripts loaded by the host page *before*
 the SDK runs (analytics beacons, ad pixels, anything in the `<head>`
-that fires its own requests) can still see the original
-token-bearing URL in the Referer header. If your host page loads
-anything sensitive before the SDK, either move it after the SDK
-script tag or strip the `accessToken` query param server-side
-before serving the post-redirect page.
+that fires its own requests) can still see a token-bearing URL. If
+you put a token on the URL yourself, use the fragment, and load
+anything that reads the address after the SDK script tag.
 
 See [Client Usage > Redirect query
 parameters](./client-usage.md#redirect-query-parameters-patient-access-api)

@@ -41,8 +41,9 @@ import { FixCredentials } from './FixCredentials';
 import { PolicyHolderDetail } from './PolicyHolderDetail';
 import { SelectEnrollProcess } from './SelectEnrollProcess';
 import { TermsOfUse } from './TermsOfUse';
+import { enrollmentParams } from './enrollmentParams';
 
-const VERSION = '0.8.7';
+const VERSION = '0.8.8';
 
 // The id comes from the browser's cryptographic generator. `randomUUID`
 // needs a secure context; `getRandomValues` does not, so it covers
@@ -468,10 +469,11 @@ export const SDK = (props: SDKProps) => {
       const { params, interopPhId } = args;
       const errorCallBack = args.errorCallBack ?? (() => {});
       if (!state.streamUser || !state.streamEmployer) return;
-      const additionalParams = {
-        user: state.streamUser,
-        employer_id: state.streamEmployer.id
-      };
+      const body = enrollmentParams(
+        params,
+        state.streamUser,
+        state.streamEmployer.id
+      );
       setState((prev) => ({ ...prev, formData: null }));
       props.donePostCredentials?.({ params });
 
@@ -590,7 +592,7 @@ export const SDK = (props: SDKProps) => {
       }
 
       postCredentials({
-        params: { ...params, ...additionalParams },
+        params: body,
         policyHolderId: state.policyHolderId,
         handleFormErrors: props.handleFormErrors
       }).then(({ taskId, taskToken, policyHolderId, errorMessage }) => {

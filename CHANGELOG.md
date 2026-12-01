@@ -4,6 +4,34 @@ All notable changes to the `stream-connect-sdk` npm package. The
 companion React Native hook (`stream-connect-sdk-hook`) is on its own
 release line; see [`sdk-hook/docs/README.md`](./sdk-hook/docs/README.md).
 
+## 0.8.8
+
+### A connect access token in the URL fragment
+
+The SDK now also reads `accessToken` from the URL fragment
+(`#accessToken=...`) and strips it with `history.replaceState`,
+keeping the rest of the fragment, hash routes included. A fragment is
+never sent to the host's web server, so it stays out of access logs.
+The query-string form (`?accessToken=...`) still works and is still
+stripped; when both are present the fragment wins.
+
+The docs no longer say that `app.tpastream.com` adds `?accessToken=`
+to the Patient Access API return URL. It does not. The session
+continues on the `connectAccessToken` your page passes at init.
+
+### The credential submit sends the member email, not the user object
+
+The add-carrier and fix-carrier submits (`POST` and `PUT
+policy_holder_sdk/policy_holder`) sent `user`, the whole user object
+with every policy holder on the member, although the server reads only
+its email. They now send `user_email` in its place. The server already
+accepts `user_email`, and the two-factor calls already send it. The
+body no longer grows with the member's policy holders: with two
+carriers it drops from about 2.2 KB to about 250 bytes.
+
+No `init()` or callback change. `employer_id` and the credential
+fields are sent as before.
+
 ## 0.8.7
 
 ### axios removed

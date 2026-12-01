@@ -125,8 +125,9 @@ If you use `enablePatientAccessAPI: true`, the carrier sends the user
 to its own login page and then redirects back. In a WebView, the
 return URL needs to be loadable inside the WebView (don't open it in
 the system browser, you'll lose the SDK state). The simplest path is
-to handle the carrier OAuth in the same WebView and let the SDK's
-`?accessToken=` URL parameter pick up where the user left off. See
+to handle the carrier OAuth in the same WebView, so the page the
+member returns to loads the SDK with your `connectAccessToken` and
+picks up where the user left off. See
 [Patient Access API docs](../../docs/interop.md) for the redirect
 mechanics.
 
