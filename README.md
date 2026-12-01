@@ -4,6 +4,12 @@
 
 ## Version
 
+### 0.8.8
+
+The credential submit (add or fix a carrier) now sends the member's email as `user_email` instead of the whole user object, so the request no longer grows with each carrier the member has. No API change: the server already reads `user_email`.
+
+The SDK also reads a connect access token from the URL fragment (`#accessToken=...`) and strips it from the address bar. A fragment never reaches the host's web server, so the token stays out of its access logs. The query-string form still works.
+
 ### 0.8.7
 
 Dependency release: axios is removed. The SDK now sends its requests with the browser's built-in `fetch`, which takes about 26 packages out of the SDK's runtime dependency tree. The requests, headers and query strings on the wire are unchanged. Errors passed to `handleFormErrors` and `doneGetSDK` keep `response.status`, `response.data`, `message`, `code` and `config`; see the [CHANGELOG](./CHANGELOG.md) for the few fields that changed. Fix: after a connect token refresh, later requests now carry the new token instead of the original one.
@@ -44,6 +50,18 @@ This SDK embeds the [EasyEnrollment platform](https://www.easyenrollment.net) in
 
 Latest highlights below. The full per-version changelog lives in
 [CHANGELOG.md](./CHANGELOG.md).
+
+### 0.8.8 highlights
+
+* The credential submit (`POST` and `PUT policy_holder_sdk/policy_holder`)
+  sends `user_email` in place of the `user` object. The body no longer
+  carries every policy holder on the member, so it stays at a few
+  hundred bytes.
+* No `init()` or callback change. The server already reads
+  `user_email`, and the two-factor calls already send it.
+* A connect access token in the URL fragment (`#accessToken=...`) is
+  read and stripped, like the `?accessToken=...` query form. When both
+  are present, the fragment wins.
 
 ### 0.8.7 highlights
 

@@ -106,8 +106,8 @@ export interface SDKInitOptions {
   enablePatientAccessAPI?: boolean;
   /** Default `false`. When on, the OAuth redirect for PAA payers
    * navigates the host page directly to the carrier instead of opening
-   * a popup; the carrier redirects back via `?accessToken=...` on the
-   * SDK's page. Intended for SPA hosts that can preserve their state
+   * a popup; the member comes back to the SDK's page with
+   * `?forceTPAStreamSdkEnd=1`. Intended for SPA hosts that can preserve their state
    * across the redirect (and that have a server-side callback to
    * exchange the code). Defaulting this on would silently lose the
    * host page state for popup-flow customers, so it stays opt-in. */

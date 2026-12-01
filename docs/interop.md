@@ -23,7 +23,7 @@ The legacy alias `enableInteropSinglePage` is also still accepted with the same 
 
 After the carrier redirect completes, the SDK reads two URL parameters automatically on load:
 
-* `?accessToken=...`: a fresh connect-access token minted by `app.tpastream.com`.
+* `accessToken`: `app.tpastream.com` does not add one. If a return URL carries one, in the fragment (`#accessToken=...`, from 0.8.8) or the query string, the SDK uses it in place of `connectAccessToken`.
 * `?forceTPAStreamSdkEnd=1`: set in the single-page variant to flag the OAuth return. As of 0.8.2 the SDK shows a self-dismissing "Connected" toast in the floating panel and returns the member to the carrier picker (so they can add another carrier) rather than the full-page end widget. When `realTimeVerification: false` (no panel), it falls back to the end widget. The explicit `forceEndStep` init option is unaffected and still routes to the end widget.
 
 Both are stripped from the URL via `history.replaceState` so they cannot leak via browser history or autofill. See [Client Usage > Redirect query parameters](./client-usage.md#redirect-query-parameters-patient-access-api) for the full mechanics.
@@ -31,8 +31,7 @@ Both are stripped from the URL via `history.replaceState` so they cannot leak vi
 ## See also
 
 * [Connect Access Token](./connect-access-token.md): how the
-  `?accessToken=` minting fits into the broader connect-token security
-  model
+  connect access token reaches the session after a carrier return
 * [Fix Credentials](./fix-credentials.md): Patient Access API carriers
   show up in the same fix-credentials list with the same status badges
   as inline-credential carriers
