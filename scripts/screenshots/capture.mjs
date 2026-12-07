@@ -52,6 +52,34 @@ const FRAME = { kind: 'element', selector: '.sdk-frame' };
 // document.body, so clipping to .sdk-frame would miss it.
 const MODAL_VIEWPORT = { width: 720, height: 600 };
 
+const TERMS_PARAGRAPHS = [
+  [
+    'By connecting your insurance carrier, you authorize',
+    'TPA Stream to access your claims and benefits data on',
+    'your behalf for the purpose of importing it into your',
+    "benefits administrator's system."
+  ].join(' '),
+  [
+    'You may revoke this authorization at any time by',
+    'disconnecting the carrier from your account.'
+  ].join(' '),
+  [
+    'For full terms, including data retention and',
+    "security practices, see the tenant's published",
+    'privacy policy.'
+  ].join(' ')
+];
+
+// Same shape as GET /sdk-api/terms_of_service.
+function termsOfServiceStub() {
+  const html = TERMS_PARAGRAPHS.map((p) => `<p>${p}</p>`).join(' ');
+  return {
+    html_string: html,
+    sanitized_html: html,
+    text: TERMS_PARAGRAPHS.join('\n\n')
+  };
+}
+
 const SHOTS = [
   {
     id: 'demo-init-page',
@@ -134,23 +162,10 @@ const SHOTS = [
         {
           status: 200,
           contentType: 'application/json',
-          // The SDK reads response.data.data.html_string (see
+          // The SDK renders response.data.data.sanitized_html, or
+          // `text` as plain text without it (see
           // assets/sdk/services/requests.ts::getTerms).
-          body: JSON.stringify({
-            data: {
-              html_string: [
-                '<p>By connecting your insurance carrier, you authorize',
-                'TPA Stream to access your claims and benefits data on',
-                'your behalf for the purpose of importing it into your',
-                "benefits administrator's system.</p>",
-                '<p>You may revoke this authorization at any time by',
-                'disconnecting the carrier from your account.</p>',
-                '<p>For full terms, including data retention and',
-                "security practices, see the tenant's published",
-                'privacy policy.</p>'
-              ].join(' ')
-            }
-          })
+          body: JSON.stringify({ data: termsOfServiceStub() })
         }
       ]
     ],
@@ -191,7 +206,7 @@ const SHOTS = [
     viewport: { width: 720, height: 720 },
     out: 'fix-credentials/select-enroll-widget.png',
     realToken: true,
-    init: (t) => realInit(t, { fixCredentials: true }),
+    init: (t) => realInit(t, {}),
     drive: async (page) => {
       // Fix-credentials mode renders the select-enroll-process step
       // when the user has any policy_holders. The seed fixture has

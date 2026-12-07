@@ -90,11 +90,32 @@ export interface StreamPayer {
   register_url: string;
   supports_interoperability_apis: boolean;
   interoperability_authorization_url?: string;
-  blogs?: { article: string }[];
+  blogs?: StreamPayerBlog[];
   onboard_form?: {
     schema: { properties: Record<string, OnboardFormProperty> };
   };
   onboard_ui_schema?: OnboardUiSchema;
+}
+
+/** A carrier help article from `GET /sdk-api/payer/<employer>/<payer>`. */
+export interface StreamPayerBlog {
+  id?: number;
+  title?: string;
+  /** Raw Markdown. The SDK shows it only as plain text. */
+  article: string;
+  /** The article rendered to HTML and sanitized by the server. Optional
+   * so the SDK works against a backend that does not send it yet. */
+  article_html?: string;
+}
+
+/** `GET /sdk-api/terms_of_service` response data. */
+export interface StreamTermsOfService {
+  /** Unsanitized HTML. The SDK never inserts it into the page. */
+  html_string?: string;
+  text?: string;
+  /** `html_string` sanitized by the server. Optional so the SDK works
+   * against a backend that does not send it yet. */
+  sanitized_html?: string;
 }
 
 /**

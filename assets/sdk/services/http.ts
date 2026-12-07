@@ -58,9 +58,9 @@ export interface SdkHttpRequestOptions {
 }
 
 /**
- * A request as it was sent. Exposed on responses and errors as
- * `config`, the same place axios put it, and replayed by the
- * expired-token refresh.
+ * A request as it was sent, and replayed by the expired-token refresh.
+ * Responses and errors expose a redacted copy as `config`, the same
+ * place axios put it (see `redactConfig`).
  */
 export interface SdkHttpRequestConfig {
   method: string;
@@ -94,11 +94,100 @@ export interface SdkHttpResponse<T = any> {
   request: SdkHttpRequestInfo;
 }
 
+// ---------------------------------------------------------------------
+// Redaction
+// ---------------------------------------------------------------------
+
+/** Replaces every secret value the SDK hands to integrator code. */
+export const REDACTED = '[redacted]';
+
+/**
+ * Header and query-parameter names whose values are secrets: the API
+ * token (`X-TPAStream-Token`), the connect access token
+ * (`X-Connect-Access-Token`, and `X-Set-Connect-Access-Token` on
+ * responses), the tenant key (`X-Tenant-Key`), and anything that looks
+ * like an authorization header, cookie, password, secret or key.
+ */
+const SENSITIVE_NAME =
+  /auth|cookie|token|secret|passw|key|session|credential|signature/i;
+
+export const isSensitiveName = (name: string) => SENSITIVE_NAME.test(name);
+
+export const redactHeaders = (headers: SdkHttpHeaders): SdkHttpHeaders => {
+  const out: SdkHttpHeaders = {};
+  for (const [name, value] of Object.entries(headers)) {
+    out[name] = isSensitiveName(name) ? REDACTED : value;
+  }
+  return out;
+};
+
+const redactParams = (params: SdkHttpParams): SdkHttpParams => {
+  const out: SdkHttpParams = {};
+  for (const [name, value] of Object.entries(params)) {
+    const hasValue = value !== null && value !== undefined;
+    out[name] = hasValue && isSensitiveName(name) ? REDACTED : value;
+  }
+  return out;
+};
+
+/**
+ * The stand-in for a request body. A JSON object body keeps its field
+ * names with every value replaced by `[redacted]`, so integrator code
+ * written for 0.8.x that runs `JSON.parse(config.data)` still gets an
+ * object instead of throwing. Any other body is `[redacted]`.
+ */
+export const redactBody = (data: unknown): string => {
+  if (typeof data === 'string') {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      return REDACTED;
+    }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const fields = Object.keys(parsed).map((name) => [name, REDACTED]);
+      return JSON.stringify(Object.fromEntries(fields));
+    }
+  }
+  return REDACTED;
+};
+
+/**
+ * A copy of a request config that is safe to hand to integrator code
+ * or a log: every value in the body becomes `[redacted]` (it carries
+ * carrier usernames, passwords, security answers and member details;
+ * see `redactBody`) and so does every secret header and query
+ * parameter. Method, URL, base URL and the other headers are kept.
+ */
+export const redactConfig = (
+  config: SdkHttpRequestConfig
+): SdkHttpRequestConfig => {
+  const { data, params, ...rest } = config;
+  return {
+    ...rest,
+    ...(params && { params: redactParams(params) }),
+    headers: redactHeaders(config.headers),
+    ...(data !== undefined && { data: redactBody(data) })
+  };
+};
+
+/**
+ * The unredacted config behind each error, kept outside the error
+ * object so that no enumeration, `JSON.stringify` or error reporter can
+ * reach it. Only the expired-token replay reads it.
+ */
+const rawConfigs = new WeakMap<SdkHttpError, SdkHttpRequestConfig>();
+
 /**
  * Rejection value for every failed request. Carries the fields the SDK
  * and integrators read from axios errors. `isAxiosError` stays `true`
  * so an integrator who checks errors with their own copy of
  * `axios.isAxiosError()` keeps getting the same answer.
+ *
+ * `config`, `request` and `response` are redacted copies: the request
+ * body and secret headers read `[redacted]`. The error is handed to
+ * integrator callbacks and often to error reporters, so it must never
+ * carry member credentials or tokens.
  */
 export class SdkHttpError extends Error {
   override name = 'SdkHttpError';
@@ -120,10 +209,20 @@ export class SdkHttpError extends Error {
     cause?: unknown
   ) {
     super(message);
+    rawConfigs.set(this, config);
+    const safeConfig = redactConfig(config);
     this.code = code;
-    this.config = config;
-    this.request = request;
-    this.response = response;
+    this.config = safeConfig;
+    this.request = request && {
+      method: request.method,
+      url: buildURL(safeConfig.baseURL, safeConfig.url, safeConfig.params)
+    };
+    this.response = response && {
+      ...response,
+      headers: redactHeaders(response.headers),
+      config: safeConfig,
+      request: this.request ?? response.request
+    };
     this.status = response?.status;
     if (cause !== undefined) this.cause = cause;
   }
@@ -290,6 +389,32 @@ export interface SdkHttpClientOptions {
   getPagePath?: () => string | undefined;
 }
 
+const PRODUCTION_BASE_URL = 'https://app.tpastream.com/sdk-api';
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Whether `_overrideBaseUrl` may receive member credentials: an https
+ * address, plain http only on a loopback host, or a path on the host
+ * page (which the SDK already requires to be served securely). An
+ * address with no scheme that leaves the page's host (`//host`,
+ * `/\host`) is refused, since it inherits plain http from a localhost
+ * page.
+ */
+export const isAllowedBaseUrl = (value: string): boolean => {
+  const placeholderOrigin = 'https://host-page.invalid';
+  const hasScheme = /^[a-z][a-z\d+\-.]*:/i.test(value);
+  let parsed: URL;
+  try {
+    parsed = new URL(value, `${placeholderOrigin}/`);
+  } catch {
+    return false;
+  }
+  if (!hasScheme) return parsed.origin === placeholderOrigin;
+  if (parsed.protocol === 'https:') return true;
+  return parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname);
+};
+
 const defaultPagePath = () =>
   typeof window !== 'undefined' ? window.location?.pathname : undefined;
 
@@ -388,7 +513,7 @@ export const createSdkHttpClient = (options: SdkHttpClientOptions = {}) => {
       status: res.status,
       statusText: res.statusText,
       headers: headersToObject(res.headers),
-      config,
+      config: redactConfig(config),
       request
     };
     if (res.status >= 200 && res.status < 300) return response;
@@ -431,10 +556,14 @@ export const createSdkHttpClient = (options: SdkHttpClientOptions = {}) => {
     if (!(status === 422 && errorCode === EXPIRED_TOKEN_ERROR_CODE)) {
       throw error;
     }
-    const originalConfig = err.config;
+    // The replay needs the real body and headers, not the redacted copy.
+    const originalConfig = rawConfigs.get(err);
     const alreadyRetried = Boolean(originalConfig?.__sdkConnectTokenRetried);
 
-    const replayWith = (token: string) => {
+    const replayWith = (
+      originalConfig: SdkHttpRequestConfig,
+      token: string
+    ) => {
       const replayHeaders = { ...originalConfig.headers };
       setHeader(replayHeaders, 'X-Connect-Access-Token', token);
       // The replay's own failure propagates as is. A replay that comes
@@ -461,7 +590,7 @@ export const createSdkHttpClient = (options: SdkHttpClientOptions = {}) => {
         'X-Connect-Access-Token'
       );
       if (currentToken && currentToken !== sentToken) {
-        return replayWith(currentToken);
+        return replayWith(originalConfig, currentToken);
       }
     }
 
@@ -496,7 +625,7 @@ export const createSdkHttpClient = (options: SdkHttpClientOptions = {}) => {
       if (fresh) {
         // Later requests carry the new token, and so does the replay.
         setHeader(defaults.headers, 'X-Connect-Access-Token', fresh);
-        return replayWith(fresh);
+        return replayWith(originalConfig, fresh);
       }
     }
 
@@ -618,8 +747,19 @@ export const createSdkHttpClient = (options: SdkHttpClientOptions = {}) => {
         );
       }
       lastConfiguredToken = nextToken;
-      defaults.baseURL =
-        _overrideBaseUrl || 'https://app.tpastream.com/sdk-api';
+      let baseURL = PRODUCTION_BASE_URL;
+      if (_overrideBaseUrl) {
+        if (isAllowedBaseUrl(_overrideBaseUrl)) {
+          baseURL = _overrideBaseUrl;
+        } else {
+          warn(
+            '[stream-connect-sdk] ignoring _overrideBaseUrl: it must be an ' +
+              'https:// address, a path on the host page, or http:// on ' +
+              'localhost, 127.0.0.1 or [::1]. Using the production API.'
+          );
+        }
+      }
+      defaults.baseURL = baseURL;
       defaults.headers = {
         'X-TPAStream-Token': apiToken || '',
         'X-SDK-Version': version,

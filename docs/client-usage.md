@@ -1,6 +1,6 @@
 # Client Usage
 
-> **Upgrading from 0.7?** See the [0.7 → 0.8 migration guide](./migration-0.7-to-0.8.md).
+> **Upgrading from 0.7?** See the [0.7 → 0.8 migration guide](./migration-0.7-to-0.8.md). **Upgrading from 0.8?** See the [0.8 → 0.9 migration guide](./migration-0.8-to-0.9.md).
 
 Mount the SDK by calling `StreamConnect({...})` with your config. The minimum you need is `el` (where to mount), `employer`, `user`, and `apiToken`. Everything else has sane defaults.
 
@@ -11,7 +11,7 @@ Mount the SDK by calling `StreamConnect({...})` with your config. The minimum yo
 ### Via CDN (vanilla HTML, server-rendered, Backbone, jQuery)
 
 ```html
-<script src="https://app.tpastream.com/static/js/sdk-v-0.8.7.js"></script>
+<script src="https://app.tpastream.com/static/js/sdk-v-0.9.0.js"></script>
 <div id="sdk-hook"></div>
 <script>
   window.StreamConnect({
@@ -29,7 +29,9 @@ Mount the SDK by calling `StreamConnect({...})` with your config. The minimum yo
 
 These CDN forms are supported:
 
-* `sdk-v-0.8.7.js` (current 0.8.x, pinned)
+* `sdk-v-0.9.0.js` (current, pinned)
+* `sdk-v-0.8.8.js` (last 0.8.x, pinned)
+* `sdk-v-0.8.7.js` (0.8.7, pinned)
 * `sdk-v-0.8.6.js` (0.8.6, pinned)
 * `sdk-v-0.8.5.js` (0.8.5, pinned)
 * `sdk-v-0.8.4.js` (0.8.4, pinned)
@@ -40,7 +42,7 @@ These CDN forms are supported:
 * `sdk-v-0.7.7.js` (last 0.7.x, pinned)
 * `sdk.js` (floating pointer to the latest release; updates automatically when a new version ships)
 
-If you pin, note that you do not pick up fixes automatically. 0.8.3 fixes a bug that made Medical Mutual and SimplePay Health impossible to connect, so pinned integrations on 0.8.0–0.8.2 should move up. 0.8.6 fixes the two-factor prompt disappearing when a member resubmits their credentials while the validation is still running, so pinned integrations on 0.8.0–0.8.5 should move up to 0.8.6 or later. 0.8.7 also stops a refreshed connect access token from being dropped after the first retried request.
+If you pin, note that you do not pick up fixes automatically. 0.8.3 fixes a bug that made Medical Mutual and SimplePay Health impossible to connect, so pinned integrations on 0.8.0–0.8.2 should move up. 0.8.6 fixes the two-factor prompt disappearing when a member resubmits their credentials while the validation is still running, so pinned integrations on 0.8.0–0.8.5 should move up to 0.8.6 or later. 0.8.7 also stops a refreshed connect access token from being dropped after the first retried request. 0.9.0 deprecates the `?accessToken=` query form (it still works) and redacts secrets from error objects; see [Migrating from 0.8 to 0.9](./migration-0.8-to-0.9.md) before you move a pinned integration up.
 
 Pinned versions stay available indefinitely. See [Migrating from 0.7 to 0.8](./migration-0.7-to-0.8.md) for the breaking-change story before flipping the floating pointer in production.
 
@@ -164,11 +166,11 @@ A first-class React package with `peerDependencies` on `react` (no second React 
 | `doneCreatedForm({ formJsonSchema, returnToChoosePayer, streamPayer, streamTenant, tenantTerms, toggleTermsOfUse, validateCreds })` | The credentials form renders. With `renderPayerForm: false`, drives a fully custom form. |
 | `doneTermsOfService()` | The user clicked the TPAStream Terms of Service link. |
 | `donePopUp()` | The user clicked the help (?) icon on the payer info card. |
-| `donePostCredentials({ params })` | The user submitted credentials and the SDK is posting them. Use to mirror the payload into your own backend. |
-| `doneRealTime()` | The realtime-validation widget rendered. Never fires when `realTimeVerification: false`. |
+| `donePostCredentials({ params })` | The user submitted credentials and the SDK is posting them. Use it as a lifecycle signal. `params` holds the member's carrier login, so never store, log or forward it. |
+| `doneRealTime()` | A credential validation started streaming progress (once per validation). Also fires with `realTimeVerification: false` when the backend starts an async validation, because the SDK still opens the progress stream then. |
 | `doneEasyEnroll({ employer, payer, tenant, policyHolder, user, returnFlowFunction })` | Final callback; the enrollment is saved (possibly pending validation). |
-| `handleInitErrors(error)` | An init-configuration error happened before the SDK could mount. |
-| `handleFormErrors(error, { response, request, config })` | Credential submit failed. The SDK shows the error to the user; this lets you log it. |
+| `handleInitErrors(error)` | An init-configuration error. Before the SDK mounts (missing `el`, insecure page), `error` is an `Error`. After it mounts (for example a rejected SDK token or embed origin), `error` is a string. Handle both: `String(error?.message ?? error)`. |
+| `handleFormErrors(error, { response, request, config })` | Credential submit failed. The SDK shows the error to the user; this lets you log it. The request body's values and secret headers read `[redacted]`, so the error is safe to log. |
 | `onConnectAccessTokenExpired()` | The `connectAccessToken` expired mid-session and either no `connectAccessTokenRefreshFn` was provided or the refresh attempt failed. Use to surface a "session expired, please reload" UI on the host page. Also dispatched as a `tpastream-connect-token-expired` window event for integrations that prefer a global listener. |
 
 Each callback is documented in detail below.
@@ -182,10 +184,11 @@ These still work and will continue to indefinitely; the SDK logs a one-time cons
 | `sdkToken` | `apiToken` | Same value. If both are set, `apiToken` wins. |
 | `enableInterop` | `enablePatientAccessAPI` | Renamed in 0.8. |
 | `enableInteropSinglePage` | `enablePatientAccessAPISinglePage` | Renamed in 0.8. |
-| `fixCredentials` | (remove) | Member-portal mode is now derived automatically from the presence of `connectAccessToken`; the flag is ignored. |
-| `realtimeTimeout` | (remove) | Was the polling-loop timeout in 0.7.x. 0.8 uses SSE with a server-side stream deadline (~10 minutes). No-op. |
-| `maxRetries` | (remove) | Was the polling-loop retry count. 0.8 has no client-side retry knob. No-op. |
 | `userSchema` | (remove) | In 0.7.x this drove `react-jsonschema-form` UI-schema customization. `react-jsonschema-form` was replaced by React Hook Form + zod in 0.8, so `userSchema` no longer affects rendering. The object is forwarded into the credential-submit payload for downstream consumers. |
+
+### Removed in 0.9.0
+
+`fixCredentials`, `realtimeTimeout` and `maxRetries` were no-ops since 0.8.0 and are gone. Passing them does not throw: the SDK ignores unknown init options. Member-portal mode comes from the presence of `connectAccessToken`; the validation timeout is server-side. See [Migrating from 0.8 to 0.9](./migration-0.8-to-0.9.md).
 
 ### Internal / dev-only
 
@@ -193,7 +196,7 @@ Don't set these in production code.
 
 | Field | What it's for |
 |---|---|
-| `_overrideBaseUrl` | Points the SDK at a different API host. Used by the `/sdk-test` sandbox on `stevedev.tpastream.com` and integration tests. |
+| `_overrideBaseUrl` | Points the SDK at a different API host. Used by the `/sdk-test` sandbox on a staging host and integration tests. It must be an `https://` address or a path on the host page. A plain `http://` address is ignored unless its host is `localhost`, `127.0.0.1` or `[::1]`: the SDK logs a console warning and uses the production API. |
 | `webViewDelegation` | Enables redirection-delegation to a top-level WebView host. The interop final redirect goes to `/patientaccessapi/sdk-interop-done-delegation/<state>/<ph>` for the host app to parse instead of `sdk_interop_done` or `window.location`. |
 | `entrySdkStateId` | Overrides the SDK-generated state id to preserve SDK flow logs across a `webViewDelegation` round trip. |
 
@@ -201,7 +204,7 @@ Don't set these in production code.
 
 When the Patient Access API flow returns the user from a carrier site back to the page hosting the SDK, the SDK reads these parameters automatically on init:
 
-* **`accessToken`**: `app.tpastream.com` does not put a connect access token on the return URL. The session continues on the `connectAccessToken` your page passed at init and the rolling `X-Set-Connect-Access-Token` header. If a URL does carry one, in the fragment (`#accessToken=...`, from 0.8.8) or the query string (`?accessToken=...`), the SDK uses it in place of `connectAccessToken` and strips it. The fragment wins when both are present.
+* **`accessToken`**: `app.tpastream.com` does not put a connect access token on the return URL. The session continues on the `connectAccessToken` your page passed at init and the rolling `X-Set-Connect-Access-Token` header. If a URL does carry one in the fragment (`#accessToken=...`, from 0.8.8), the SDK uses it in place of `connectAccessToken` and strips it. The query-string form (`?accessToken=...`) is deprecated: it still works in 0.9.0 (the SDK uses it as 0.8.8 did, strips it and logs one console warning) and will be removed in a later version. When both are present, the fragment wins. See [Migrating from 0.8 to 0.9](./migration-0.8-to-0.9.md).
 * **`?forceTPAStreamSdkEnd=1`**: set by the redirect URL the SDK constructs when `enablePatientAccessAPISinglePage` is `true`. Flags the OAuth return. As of 0.8.2 the SDK surfaces a self-dismissing "Connected" toast in the floating panel and lands the member on the carrier picker so they can add another carrier — it no longer forces the full-page end widget. (With `realTimeVerification: false` there's no panel, so it falls back to the end widget.) The explicit `forceEndStep` init option below is unaffected.
 
 Both parameters are stripped from the URL via `history.replaceState` after the SDK reads them. `replaceState` (not `pushState`) is used deliberately: the back button cannot restore the original URL, so an access token cannot leak via history navigation or browser autofill.
@@ -278,14 +281,15 @@ StreamConnect({
 
 ### `handleInitErrors`
 
-Fires when the SDK can't initialize (missing `el`, missing required option, etc.). The error has a `message` you can surface to the user.
+Fires when the SDK can't initialize (missing `el`, missing required option, etc.). The argument is an `Error` when the failure happens before the SDK mounts (missing `el`, insecure page) and a plain string when it happens after mount (for example a rejected SDK token or embed origin). Handle both shapes.
 
 ```js
 StreamConnect({
   el: '#sdk-hook',
   // ...
   handleInitErrors: (error) => {
-    console.error('TPAStream SDK init failed:', error.message);
+    const message = typeof error === 'string' ? error : error.message;
+    console.error('TPAStream SDK init failed:', message);
   },
 });
 ```
@@ -332,7 +336,7 @@ With `renderPayerForm: false`, you receive the props you need to drive a fully c
 
 * `formJsonSchema`: the JSON Schema for this carrier's credential form, including security questions and field requirements. Drive your own renderer from this shape. (In 0.7.x the SDK rendered this with `react-jsonschema-form`; that library was removed in 0.8, but the schema itself is unchanged and still emitted on this callback for custom integrations.)
 * `returnToChoosePayer()`: reset to the carrier picker.
-* `streamPayer`: the carrier object for this form.
+* `streamPayer`: the carrier object for this form. Its `blogs` list holds the carrier help articles shown with `includePayerBlogs`. Each article's `article_html` is the article rendered and sanitized by the server, safe to insert as HTML; `article` is the raw Markdown, which you should show only as text.
 * `streamTenant`: the tenant object. Useful for adjusting copy.
 * `tenantTerms`: custom terms-of-service configured by the tenant.
 * `toggleTermsOfUse()`: opens the Terms of Use overlay.
@@ -383,7 +387,9 @@ StreamConnect({
 
 ### `donePostCredentials`
 
-Fires when the user submits the credentials form and the SDK is posting them. Use to mirror the payload into your own backend before the SDK advances to validation.
+Fires when the user submits the credentials form and the SDK is posting them, before the SDK advances to validation. Use it as a lifecycle signal: show your own progress state, or record that the member reached this step.
+
+`params` holds the member's carrier username, password and security answers. The SDK sends them to TPAStream itself; your page does not need them. Do not store, log or send them to your own backend or to an analytics or error-reporting service. If you need a record of the submit, record that it happened and which carrier (`payer_id`), not the payload.
 
 Common payload fields (vary by carrier):
 
@@ -406,7 +412,8 @@ StreamConnect({
   el: '#sdk-hook',
   // ...
   donePostCredentials: ({ params }) => {
-    saveToYourBackend(params);
+    // Record the step, never the credentials.
+    trackEvent('carrier_credentials_submitted', { payerId: params.payer_id });
   },
 });
 ```
@@ -415,26 +422,31 @@ StreamConnect({
 
 Fires when the credential submit fails. The SDK already shows the error to the user; this callback lets you log or instrument it.
 
-* `error`
+The SDK removes secrets before it calls you. Every value below is safe to log or send to an error reporter, and `JSON.stringify(error)` is safe too.
+
+* `error`: the HTTP error. `error.message` (for example `Request failed with status code 422`), `error.code`, `error.status`, and `error.config`, `error.request` and `error.response`, which are the same objects as below.
 * `error_parts`
-  * `response`
-  * `request`
-  * `config`
+  * `response`: `{ status, statusText, data, headers, config }` from the server. `data.message` is the text the SDK showed the member. Undefined when the request never reached the server.
+  * `request`: `{ method, url }`.
+  * `config`: `{ method, url, baseURL, params, headers, data }`. `data` (the submitted form: carrier username, password, security answers) is a JSON string with the same field names and every value `[redacted]`, so `JSON.parse(config.data)` still works; a body that is not a JSON object is the string `[redacted]`. Every secret header reads `[redacted]` too: `X-TPAStream-Token`, `X-Connect-Access-Token`, `X-Tenant-Key`, and any header whose name contains `auth`, `cookie`, `token`, `secret`, `passw`, `key`, `session`, `credential` or `signature`. Other headers, such as `X-SDK-Version` and `X-Tenant-Label`, keep their values.
+
+`handleFormErrors` also fires with just the error (no second argument) when the policy-holder refresh after a successful submit fails.
 
 ```js
 StreamConnect({
   el: '#sdk-hook',
   // ...
-  handleFormErrors: (error, { response, request, config }) => {
-    console.error('Credential submit failed', error, response);
-    sendToYourLogger(error);
+  handleFormErrors: (error, parts) => {
+    const status = parts?.response?.status;
+    const message = parts?.response?.data?.message || error.message;
+    sendToYourLogger('Credential submit failed', { status, message });
   },
 });
 ```
 
 ### `doneRealTime`
 
-Fires when the realtime-validation widget renders. Never fires when `realTimeVerification: false`. Pure styling hook.
+Fires once per credential validation, when its progress stream starts. It also fires with `realTimeVerification: false` whenever the backend starts an async validation, because the SDK still opens the progress stream then (so a two-factor prompt can appear). Pure styling hook.
 
 ```js
 StreamConnect({

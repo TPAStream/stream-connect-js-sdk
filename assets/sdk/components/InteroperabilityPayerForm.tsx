@@ -6,6 +6,7 @@ import { Button } from '../ui/Button';
 import { Checkbox } from '../ui/Checkbox';
 import { Stack } from '../ui/Stack';
 import { Text, Title } from '../ui/Title';
+import { type InteropPollOutcome, startInteropPoll } from './interopPoll';
 
 interface InteroperabilityPayerFormProps {
   streamPayer: StreamPayer;
@@ -53,76 +54,95 @@ export const InteroperabilityPayerForm = (
   );
   const [connecting, setConnecting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Shown when the popup reads as closed before an answer (the check
+  // keeps running, so a late SUCCESS still connects), or when the poll
+  // stops at its time cap. Not an error from the carrier, so it gets
+  // its own softer alert.
+  const [notice, setNotice] = useState<string | null>(null);
+  const stopPollRef = useRef<(() => void) | null>(null);
 
+  const stopPoll = () => {
+    stopPollRef.current?.();
+    stopPollRef.current = null;
+  };
+
+  // `mounted` stops a submit whose beginInterop resolved after the form
+  // unmounted from starting a poll nobody can ever stop.
+  const mounted = useRef(true);
   useEffect(() => {
+    mounted.current = true;
     return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
+      mounted.current = false;
+      stopPoll();
     };
   }, []);
 
-  const checkDone = () => {
-    getInteropState({ email })
-      .then((data) => {
-        if (data.status === 'SUCCESS') {
-          if (intervalRef.current) clearInterval(intervalRef.current);
-          setConnecting(false);
-          // A SUCCESS without ph_id is a backend protocol error: the
-          // PAA flow finished but the response didn't tell us which PH
-          // got created. Without this guard, validateCreds would be
-          // called with interopPhId=undefined, fall through to the
-          // standard inline-credentials path, and POST an empty
-          // params={} as a regular credential submit. Surface the
-          // misconfiguration instead.
-          if (!data.ph_id) {
-            const message =
-              'The carrier connection succeeded but we did not receive ' +
-              'the policy-holder ID needed to continue. Please contact ' +
-              'support.';
-            setErrorMessage(message);
-            handlePostError({ errorMessage: message });
-            return;
-          }
-          validateCreds({
-            params: {},
-            errorCallBack: () => {},
-            interopPhId: data.ph_id
-          });
-        } else if (data.status === 'FAILURE') {
-          if (intervalRef.current) clearInterval(intervalRef.current);
-          setConnecting(false);
-          const message = data.error || 'Connection failed';
-          setErrorMessage(message);
-          handlePostError({ errorMessage: message });
-        } else if (data.status === 'IN_PROGRESS') {
-          // keep polling
-        } else {
-          if (intervalRef.current) clearInterval(intervalRef.current);
-          const message = 'Unknown state of interop flow';
-          setConnecting(false);
-          setErrorMessage(message);
-          handlePostError({ errorMessage: message });
-        }
-      })
-      .catch((error) => {
-        // Polling failed (network/auth/server error). Stop the
-        // interval and surface a recoverable error rather than
-        // leaving the user spinning on "connecting" while unhandled
-        // promise rejections accumulate in the console.
-        if (intervalRef.current) clearInterval(intervalRef.current);
-        setConnecting(false);
+  const handlePollOutcome = (outcome: InteropPollOutcome) => {
+    stopPollRef.current = null;
+    setNotice(null);
+    if (outcome.kind === 'timeout') {
+      setConnecting(false);
+      setNotice(
+        `We did not hear back from ${streamPayer.name} in time. Please try again.`
+      );
+      return;
+    }
+    if (outcome.kind === 'error') {
+      // Polling failed (network/auth/server error). Surface a
+      // recoverable error rather than leaving the user spinning on
+      // "connecting".
+      const error = outcome.error as {
+        response?: { data?: { message?: string } };
+      };
+      setConnecting(false);
+      const message =
+        error?.response?.data?.message ||
+        'Connection check failed. Please try again.';
+      setErrorMessage(message);
+      handlePostError({ errorMessage: message });
+      return;
+    }
+    const { data } = outcome;
+    setConnecting(false);
+    if (data.status === 'SUCCESS') {
+      // A SUCCESS without ph_id is a backend protocol error: the
+      // PAA flow finished but the response didn't tell us which PH
+      // got created. Without this guard, validateCreds would be
+      // called with interopPhId=undefined, fall through to the
+      // standard inline-credentials path, and POST an empty
+      // params={} as a regular credential submit. Surface the
+      // misconfiguration instead.
+      if (!data.ph_id) {
         const message =
-          error?.response?.data?.message ||
-          'Connection check failed. Please try again.';
+          'The carrier connection succeeded but we did not receive ' +
+          'the policy-holder ID needed to continue. Please contact ' +
+          'support.';
         setErrorMessage(message);
         handlePostError({ errorMessage: message });
+        return;
+      }
+      validateCreds({
+        params: {},
+        errorCallBack: () => {},
+        interopPhId: data.ph_id
       });
+      return;
+    }
+    const message =
+      data.status === 'FAILURE'
+        ? data.error || 'Connection failed'
+        : 'Unknown state of interop flow';
+    setErrorMessage(message);
+    handlePostError({ errorMessage: message });
   };
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    // A second submit must never stack a second poll on the first.
+    stopPoll();
     setConnecting(true);
     setErrorMessage(null);
+    setNotice(null);
     try {
       await beginInterop({ email });
       if (enablePatientAccessAPISinglePage) {
@@ -192,7 +212,22 @@ export const InteroperabilityPayerForm = (
           // see a Referer header from the host site, which is fine for
           // standard OAuth flows.
           popup.opener = null;
-          intervalRef.current = setInterval(checkDone, 5000);
+          if (!mounted.current) return;
+          // Polls until the server answers, INTEROP_POLL_MAX_MS passes,
+          // the form unmounts or the member presses the button again. A
+          // popup that reads as closed gives the button back but does
+          // not stop the check (see onClosed in interopPoll.ts).
+          stopPollRef.current = startInteropPoll({
+            check: () => getInteropState({ email }),
+            isClosed: () => popup.closed,
+            onClosed: () => {
+              setConnecting(false);
+              setNotice(
+                `The ${streamPayer.name} sign-in window seems to be closed. If you closed it before you finished signing in, please try again.`
+              );
+            },
+            onDone: handlePollOutcome
+          });
         } else {
           // Same as the single-page branch — without an auth URL the
           // user can't be redirected to the carrier and the poll loop
@@ -232,6 +267,12 @@ export const InteroperabilityPayerForm = (
         {errorMessage && (
           <Alert variant="danger" title="Carrier responded">
             {errorMessage}
+          </Alert>
+        )}
+
+        {notice && (
+          <Alert variant="warning" title="Connection not finished">
+            {notice}
           </Alert>
         )}
 

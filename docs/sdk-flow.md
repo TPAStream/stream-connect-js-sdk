@@ -39,7 +39,7 @@ Auth on the SSE channel is a short-lived task-scoped JWT (audience `sdk:sse:prog
 
 State transitions arrive as they happen rather than on the 5-second polling cadence used in 0.7.x. The server-side stream has a hard ~10-minute deadline; if validation hasn't terminated by then the server emits a `timeout` event and closes the stream. That deadline belongs to the connection, not to the validation. The task behind it runs for as long as it needs (the post-MFA claims pull is usually what takes the time) and stays observable for its whole life. So the SDK reattaches: it re-fetches the policy holder for the still-active `task_id` plus a freshly minted `task_token` and resubscribes, and the user keeps seeing live state across as many ten-minute connections as the validation needs. The validation lands in `pending_async` only when reattach can't proceed: it genuinely ended, the backend can't be reached, or the ten-reattach budget is spent. That state keeps it visible in the hero / corner-panel UI (the wizard does NOT auto-advance to FinishedEasyEnroll). The user can keep using the SDK; when they return later, the next call to the backend will reflect whatever terminal state the validation reached.
 
-`doneRealTime` still fires for back-compat. The `realtimeTimeout` init option is accepted but ignored (the timeout is now server-side).
+`doneRealTime` still fires for back-compat, once per validation. The `realtimeTimeout` init option was removed in 0.9.0 (the timeout is server-side).
 
 ![Realtime Validation](https://tpastream-public.s3.amazonaws.com/sdk-docs/flow-screenshots/realtime-validation.png)
 

@@ -3,12 +3,14 @@ import {
   type StreamPayer,
   type StreamPolicyHolder,
   type StreamTenant,
+  type StreamTermsOfService,
   type StreamUser,
   VALID_LOGIN_PROBLEMS,
   type ValidateCredsResponse
 } from '../types';
 import type { InitEmployer, InitUser } from '../types-init';
 import { sdkHttp } from './http';
+import { type ServerContent, chooseServerContent } from './serverContent';
 
 /**
  * Thin wrappers around the sdk-api endpoints. Each function
@@ -60,7 +62,14 @@ export const getSDK = async ({
     doneGetSDK?.(data);
     return data;
   } catch (error) {
-    console.error(error);
+    // Message and status only: the error object would also print the
+    // request's URL, headers and member details to the host's console.
+    const { message, status } = error as { message?: string; status?: number };
+    console.error(
+      '[stream-connect-sdk] init request failed:',
+      message,
+      ...(status === undefined ? [] : [`(status ${status})`])
+    );
     doneGetSDK?.(error);
     return { error };
   }
@@ -101,6 +110,8 @@ export const postCredentials = async ({
       errorMessage: false
     };
   } catch (error: unknown) {
+    // The SDK's HTTP errors already carry redacted copies: the request
+    // body and token headers read `[redacted]`.
     const e = error as {
       response?: { data?: { message?: string } };
       request?: unknown;
@@ -182,11 +193,12 @@ export const getTerms = async ({
   email
 }: {
   email: string;
-}): Promise<string> => {
+}): Promise<ServerContent> => {
   const response = await sdkHttp.get('terms_of_service', {
     params: { email }
   });
-  return response.data.data.html_string;
+  const terms: StreamTermsOfService = response.data.data ?? {};
+  return chooseServerContent(terms.sanitized_html, terms.text);
 };
 
 export const beginInterop = async ({ email }: { email: string }) => {

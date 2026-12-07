@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rootDir": "assets/sdk",
+    "outDir": "types"
+  },
+  "include": ["assets/sdk/public-api.ts", "assets/sdk/globals.d.ts"],
+  "exclude": ["node_modules"]
+}

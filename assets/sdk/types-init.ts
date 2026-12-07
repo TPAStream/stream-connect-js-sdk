@@ -68,10 +68,6 @@ export interface SDKInitOptions {
 
   // Behavior
   realTimeVerification?: boolean;
-  /** @deprecated Was the polling-loop timeout in the 0.7.x SDK. The
-   * 0.8 SDK uses SSE with a server-side stream deadline; this option
-   * is accepted for back-compat but no longer affects timing. */
-  realtimeTimeout?: number;
   /** Default true — render the choose-payer step inline. Pass false
    * to receive a callback in `doneStep3` and render it yourself. */
   renderChoosePayer?: boolean;
@@ -81,13 +77,6 @@ export interface SDKInitOptions {
   renderEndWidget?: boolean;
   includePayerBlogs?: boolean;
   isDemo?: boolean;
-  /** @deprecated Removed in 0.8. Member-portal mode is now derived
-   * automatically from the presence of `connectAccessToken` (the
-   * backend `/sdk-api/fix-credentials` endpoint requires that token,
-   * so token presence was always the de-facto gate). The legacy flag
-   * is still accepted at init() time for back-compat and ignored;
-   * passing it logs a one-time deprecation warning. */
-  fixCredentials?: boolean;
 
   /** @deprecated Use `enablePatientAccessAPI`. */
   enableInterop?: boolean;
@@ -143,10 +132,6 @@ export interface SDKInitOptions {
   doneStep3?: (data?: unknown) => void;
   doneStep4?: (data?: unknown) => void;
   doneRealtime?: () => void;
-  /** @deprecated Was the retry count for the 0.7.x polling validation
-   * loop. The 0.8 SDK uses SSE with no client-side retry knob; this
-   * option is accepted for back-compat but no longer affects behavior. */
-  maxRetries?: number;
 
   /** Override for tests + the /sdk-test sandbox. */
   _overrideBaseUrl?: string;

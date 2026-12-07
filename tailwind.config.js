@@ -9,8 +9,8 @@
  * by their PurgeCSS pass.
  *
  * `content` lists every file we want Tailwind to scan for class names.
- * Anything under assets/sdk + assets/shared is fair game; tests and
- * sdk-hook are intentionally excluded.
+ * Anything under assets/sdk + assets/shared is fair game; tests are
+ * intentionally excluded.
  */
 
 module.exports = {

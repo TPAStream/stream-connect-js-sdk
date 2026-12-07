@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import type { StreamPayer, StreamPolicyHolder, StreamTenant } from '../types';
 import { Alert } from '../ui/Alert';
 import { BackButton } from '../ui/BackButton';
@@ -13,10 +12,19 @@ import { Text } from '../ui/Title';
 import { InteroperabilityPayerForm } from './InteroperabilityPayerForm';
 import { PayerInfo } from './PayerInfo';
 import {
+  type CredentialsFormState,
   type CredentialsRules,
+  type FieldKind,
+  type FormValues,
+  applyFieldChange,
+  buildCredentialParams,
   consentRules,
-  credentialsResolver,
-  propertyToRule
+  firstFocusableError,
+  initialCredentialValues,
+  propertyToRule,
+  renderedFields,
+  validateCredentials,
+  withFieldDefaults
 } from './credentialsResolver';
 
 interface EnterCredentialsProps {
@@ -24,8 +32,10 @@ interface EnterCredentialsProps {
   streamPolicyHolder: StreamPolicyHolder | null;
   streamTenant: StreamTenant;
   tenantTerms: string | null;
-  formData?: Record<string, unknown> | null;
   email: string;
+  /** Opens the Terms of Use dialog. The SDK's toggle still accepts an
+   * argument for older headless integrations, but ignores it; this
+   * form never passes its values. */
   toggleTermsOfUse: (formData?: Record<string, unknown>) => void;
   enableInterop?: boolean;
   enableInteropSinglePage?: boolean;
@@ -34,7 +44,7 @@ interface EnterCredentialsProps {
   includePayerBlogs?: boolean;
   /** Customer-side UI schema overrides. The 0.7.x SDK forwarded this
    * to react-jsonschema-form, which had its own UI-schema language.
-   * 0.8 uses React Hook Form; rjsf is gone. Any top-level
+   * 0.8 renders its own form; rjsf is gone. Any top-level
    * key/value pairs the customer sets here are folded into the
    * submission payload as extra fields (matching the most common
    * 0.7.x usage: injecting tenant-specific identifiers). A console
@@ -176,7 +186,6 @@ export const EnterCredentials = (props: EnterCredentialsProps) => {
     streamPolicyHolder,
     streamTenant,
     tenantTerms,
-    formData,
     enableInterop,
     enableInteropSinglePage,
     enablePatientAccessAPI,
@@ -219,27 +228,82 @@ export const EnterCredentials = (props: EnterCredentialsProps) => {
     ? buildFormFromOnboardSchema(streamPayer)
     : null;
 
-  const suggestedUsername =
-    (formData?.username as string) || streamPolicyHolder?.username || '';
+  const suggestedUsername = streamPolicyHolder?.username || '';
 
-  type FormValues = Record<string, unknown>;
-  const {
-    register,
-    handleSubmit,
-    formState: { errors },
-    control,
-    getValues
-  } = useForm<FormValues>({
-    resolver: formState ? credentialsResolver(formState.rules) : undefined,
-    defaultValues: {
-      // Spread saved formData LAST so a Terms-of-Use round trip's
-      // captured values win over the static defaults. Without this,
-      // the checkbox defaults would overwrite a user's checked state
-      // when they return from the terms view.
-      username: suggestedUsername,
-      termsAndServices: false,
-      tenantAcknowledgement: false,
-      ...(formData || {})
+  // The fields the credentials form puts on screen this render (none
+  // when the PAA form or the "unavailable" alert renders instead).
+  const shownFields =
+    formState && !(usePAA && streamPayer?.supports_interoperability_apis)
+      ? renderedFields(formState.fields)
+      : [];
+
+  // Form values, the password included, live only in this component's
+  // state, so they are gone when it unmounts. The Terms of Use dialog
+  // opens on top of this form without unmounting it, so the values
+  // survive that round trip without being copied anywhere. The SDK
+  // keys this component by carrier and policy holder
+  // (credentialsFormKey), so another carrier always starts empty.
+  const [form, setForm] = useState<CredentialsFormState>(() => ({
+    values: withFieldDefaults(
+      initialCredentialValues(suggestedUsername),
+      shownFields
+    ),
+    errors: {},
+    submitted: false
+  }));
+  const errors = form.errors;
+
+  // Every field that has been on screen, in the order it first
+  // appeared. A field keeps its value after it leaves the screen.
+  const registered = useRef(new Map<string, FieldKind>());
+  for (const [key, kind] of shownFields) {
+    if (!registered.current.has(key)) registered.current.set(key, kind);
+  }
+  // The typed inputs, for focusing the first invalid one on submit.
+  const inputRefs = useRef<
+    Record<string, HTMLInputElement | HTMLSelectElement | null>
+  >({});
+
+  const getValues = (): FormValues => ({
+    ...withFieldDefaults(form.values, registered.current)
+  });
+
+  const changeField = (key: string, value: unknown) =>
+    setForm((prev) =>
+      applyFieldChange(prev, key, value, formState?.rules ?? {})
+    );
+
+  // Typed inputs are uncontrolled: the browser owns what is displayed,
+  // and each change or blur copies the input's value into state. A blur
+  // never triggers validation. The starting value is set on the DOM
+  // property when the input mounts, never through `value` or
+  // `defaultValue`: React mirrors those into the `value` attribute,
+  // which would put a typed password into the page's markup.
+  const latestValues = useRef(form.values);
+  latestValues.current = form.values;
+  const inputRefCallbacks = useRef<
+    Record<string, (el: HTMLInputElement | HTMLSelectElement | null) => void>
+  >({});
+  const inputRef = (key: string) => {
+    inputRefCallbacks.current[key] ??= (el) => {
+      inputRefs.current[key] = el;
+      const value = latestValues.current[key];
+      if (el && value !== undefined) el.value = (value ?? '') as string;
+    };
+    return inputRefCallbacks.current[key];
+  };
+  const registerInput = (key: string) => ({
+    name: key,
+    ref: inputRef(key),
+    onChange: (e: { target: { value: string } }) =>
+      changeField(key, e.target.value),
+    onBlur: (e: { target: { value: string } }) => {
+      const value = e.target.value;
+      setForm((prev) =>
+        prev.values[key] === value
+          ? prev
+          : { ...prev, values: { ...prev.values, [key]: value } }
+      );
     }
   });
 
@@ -293,29 +357,11 @@ export const EnterCredentials = (props: EnterCredentialsProps) => {
   const onSubmit = (values: FormValues) => {
     setSubmitting(true);
     setErrorMessage(null);
-    const params = {
-      // Customer-supplied extras land first; carrier form values land
-      // next; canonical SDK-controlled fields are spread LAST so they
-      // can't be overwritten by either source. A carrier schema with a
-      // `payer_id` / `accept` / `tenants_accept` field would otherwise
-      // clobber the SDK's value via the trailing `...values`.
-      ...(props.userAddedUISchema || {}),
-      ...values,
-      username: values.username,
-      password: values.password,
-      // NOTE: do not re-pin `date_of_birth` here. Carrier form values are
-      // keyed by their JSON-schema property name (`date_of_birth`), so
-      // `...values` already carries it. A trailing
-      // `date_of_birth: values.dateOfBirth || null` used to sit here —
-      // camelCase, which no carrier schema ever emits — so it resolved to
-      // `null` and clobbered whatever the member typed. Harmless in 0.7.x
-      // (which spread `...formData` LAST so the real value won), it became
-      // data-destroying when 0.8.0 inverted the spread order, 422ing every
-      // new Medical Mutual / SimplePay Health enrollment.
-      payer_id: streamPayer.id,
-      accept: values.termsAndServices,
-      tenants_accept: [values.tenantAcknowledgement]
-    };
+    const params = buildCredentialParams(
+      values,
+      streamPayer.id,
+      props.userAddedUISchema
+    );
     props.validateCreds({
       params,
       errorCallBack: ({ errorMessage }) => {
@@ -323,6 +369,25 @@ export const EnterCredentials = (props: EnterCredentialsProps) => {
         if (errorMessage) setErrorMessage(errorMessage);
       }
     });
+  };
+
+  // Check every field. On failure show all the errors and focus the
+  // first invalid typed input; on success hand the checked values on.
+  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!formState) return;
+    const result = validateCredentials(getValues(), formState.rules);
+    setForm((prev) => ({ ...prev, errors: result.errors, submitted: true }));
+    if (Object.keys(result.errors).length > 0) {
+      const key = firstFocusableError(
+        registered.current.keys(),
+        result.errors,
+        (k) => !!inputRefs.current[k]
+      );
+      if (key) inputRefs.current[key]?.focus();
+      return;
+    }
+    onSubmit(result.values);
   };
 
   return (
@@ -362,22 +427,18 @@ export const EnterCredentials = (props: EnterCredentialsProps) => {
               tenantTerms={tenantTerms}
               email={props.email}
               enablePatientAccessAPISinglePage={usePAASingle}
-              // Pass saved checkbox state through both directions so a
-              // Terms-of-Use round trip preserves the user's selections.
-              // The PAA form has its own local checkbox state (not RHF)
-              // so we plumb the pair via formData like the regular form.
-              initialTenantAccept={!!formData?.tenantAccept}
-              initialTpastreamTermsAccept={!!formData?.tpastreamTermsAccept}
-              handleTermsClick={(currentState) =>
-                props.toggleTermsOfUse(currentState)
-              }
+              // The PAA form keeps its consent checkboxes in its own
+              // state. It stays mounted under the Terms of Use dialog,
+              // so its state survives the round trip and nothing is
+              // handed to the SDK.
+              handleTermsClick={() => props.toggleTermsOfUse()}
               validateCreds={props.validateCreds}
               handlePostError={({ errorMessage }) =>
                 setErrorMessage(errorMessage)
               }
             />
           ) : (
-            <form onSubmit={handleSubmit(onSubmit)} id="easy-enroll-form">
+            <form onSubmit={handleSubmit} id="easy-enroll-form">
               <Stack gap="md">
                 {formState!.fields
                   .filter((f) => f.key !== 'showPassword')
@@ -388,7 +449,7 @@ export const EnterCredentials = (props: EnterCredentialsProps) => {
                           key={field.key}
                           label={field.title}
                           {...NO_SAVED_LOGIN}
-                          {...register(field.key)}
+                          {...registerInput(field.key)}
                           error={
                             errors[field.key]?.message as string | undefined
                           }
@@ -411,7 +472,7 @@ export const EnterCredentials = (props: EnterCredentialsProps) => {
                           </label>
                           <select
                             id={selectId}
-                            {...register(field.key)}
+                            {...registerInput(field.key)}
                             aria-invalid={selectError ? true : undefined}
                             aria-describedby={
                               selectError ? selectErrorId : undefined
@@ -439,22 +500,14 @@ export const EnterCredentials = (props: EnterCredentialsProps) => {
                     }
                     if (field.type === 'checkbox') {
                       return (
-                        <Controller
+                        <Checkbox
                           key={field.key}
-                          control={control}
-                          name={field.key}
-                          render={({ field: rhfField }) => (
-                            <Checkbox
-                              label={field.title}
-                              checked={!!rhfField.value}
-                              onChange={(e) =>
-                                rhfField.onChange(e.target.checked)
-                              }
-                              error={
-                                errors[field.key]?.message as string | undefined
-                              }
-                            />
-                          )}
+                          label={field.title}
+                          checked={!!form.values[field.key]}
+                          onChange={(e) =>
+                            changeField(field.key, e.target.checked)
+                          }
+                          error={errors[field.key]?.message}
                         />
                       );
                     }
@@ -468,7 +521,7 @@ export const EnterCredentials = (props: EnterCredentialsProps) => {
                         // precedes the password as the username, and
                         // some carriers name it differently.
                         {...(field.type === 'date' ? {} : NO_SAVED_LOGIN)}
-                        {...register(field.key)}
+                        {...registerInput(field.key)}
                         error={errors[field.key]?.message as string | undefined}
                       />
                     );
@@ -486,64 +539,47 @@ export const EnterCredentials = (props: EnterCredentialsProps) => {
                 */}
                 <button
                   type="button"
-                  onClick={() => props.toggleTermsOfUse(getValues())}
+                  onClick={() => props.toggleTermsOfUse()}
                   className="tpa-self-start tpa-text-sm tpa-text-primary-600 tpa-underline focus-visible:tpa-outline-none focus-visible:tpa-ring-2 focus-visible:tpa-ring-primary-500 focus-visible:tpa-rounded"
                 >
                   View Terms of Use
                 </button>
 
-                <Controller
-                  control={control}
-                  name="termsAndServices"
-                  render={({ field }) => (
-                    <Checkbox
-                      checked={!!field.value}
-                      onChange={(e) => field.onChange(e.target.checked)}
-                      error={
-                        errors.termsAndServices?.message as string | undefined
-                      }
-                      // Plain text label, no nested interactive
-                      // element. A `<button>` inside the `<label>`
-                      // produced by Checkbox is invalid interactive-
-                      // content nesting and causes inconsistent
-                      // mouse / AT activation (clicking the button can
-                      // also toggle the checkbox depending on the
-                      // browser). The dedicated "View Terms of Use"
-                      // button rendered above this checkbox is the
-                      // keyboard / mouse / AT entry point for opening
-                      // the modal.
-                      label="I have read and agree to the Terms of Use."
-                    />
-                  )}
+                <Checkbox
+                  checked={!!form.values.termsAndServices}
+                  onChange={(e) =>
+                    changeField('termsAndServices', e.target.checked)
+                  }
+                  error={errors.termsAndServices?.message}
+                  // Plain text label, no nested interactive
+                  // element. A `<button>` inside the `<label>`
+                  // produced by Checkbox is invalid interactive-
+                  // content nesting and causes inconsistent
+                  // mouse / AT activation (clicking the button can
+                  // also toggle the checkbox depending on the
+                  // browser). The dedicated "View Terms of Use"
+                  // button rendered above this checkbox is the
+                  // keyboard / mouse / AT entry point for opening
+                  // the modal.
+                  label="I have read and agree to the Terms of Use."
                 />
 
-                <Controller
-                  control={control}
-                  name="tenantAcknowledgement"
-                  render={({ field }) => (
-                    <Checkbox
-                      checked={!!field.value}
-                      onChange={(e) => field.onChange(e.target.checked)}
-                      error={
-                        errors.tenantAcknowledgement?.message as
-                          | string
-                          | undefined
-                      }
-                      label={
-                        <>
-                          {streamTenant.terms_of_use &&
-                          streamTenant.terms_of_use.length > 0
-                            ? `I have read and agree to the Terms of Use for ${streamTenant.terms_of_use_message || streamTenant.name} and `
-                            : ''}
-                          I acknowledge that my claims will be automatically
-                          sent to{' '}
-                          {streamTenant.terms_of_use_message ||
-                            streamTenant.name}
-                          .
-                        </>
-                      }
-                    />
-                  )}
+                <Checkbox
+                  checked={!!form.values.tenantAcknowledgement}
+                  onChange={(e) =>
+                    changeField('tenantAcknowledgement', e.target.checked)
+                  }
+                  error={errors.tenantAcknowledgement?.message}
+                  label={
+                    <>
+                      {streamTenant.terms_of_use &&
+                      streamTenant.terms_of_use.length > 0
+                        ? `I have read and agree to the Terms of Use for ${streamTenant.terms_of_use_message || streamTenant.name} and `
+                        : ''}
+                      I acknowledge that my claims will be automatically sent to{' '}
+                      {streamTenant.terms_of_use_message || streamTenant.name}.
+                    </>
+                  }
                 />
 
                 {tenantTerms && (

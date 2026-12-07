@@ -54,23 +54,92 @@ test('keeps the rest of the fragment, including a hash route', () => {
   }
 });
 
-test('still reads and strips the legacy query parameter', () => {
+/** Capture console.warn calls made while `fn` runs. */
+const captureWarnings = <T>(fn: () => T): { result: T; warnings: string[] } => {
+  const warnings: string[] = [];
+  const original = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.join(' '));
+  };
+  try {
+    return { result: fn(), warnings };
+  } finally {
+    console.warn = original;
+  }
+};
+
+test('uses the deprecated query parameter, strips it and warns once', () => {
   const { win, replaced } = fakeWindow(
     '/enroll?step=4&accessToken=legacy&forceTPAStreamSdkEnd=1#/home'
   );
 
-  const params = consumeRedirectParams(win);
+  const { result: params, warnings } = captureWarnings(() =>
+    consumeRedirectParams(win)
+  );
 
   assert.equal(params.accessToken, 'legacy');
   assert.equal(params.shouldForceEnd, true);
   assert.deepEqual(replaced, ['/enroll?step=4#/home']);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0] ?? '', /deprecated/);
+  assert.match(warnings[0] ?? '', /future version/);
+  assert.match(warnings[0] ?? '', /#accessToken=/);
+  assert.match(warnings[0] ?? '', /docs\/migration-0\.8-to-0\.9\.md/);
 });
 
-test('prefers the fragment and strips both copies', () => {
+test('reads the query token as 0.8.8 did: decoded, first copy, all copies stripped', () => {
+  const cases: Array<[string, string, string]> = [
+    ['/p?accessToken=a%2Bb%3D', 'a+b=', '/p'],
+    ['/p?accessToken=one&x=1&accessToken=two', 'one', '/p?x=1'],
+    ['/p?x=a%20b&accessToken=t#tab=2', 't', '/p?x=a+b#tab=2']
+  ];
+  for (const [url, token, expected] of cases) {
+    const { win, replaced } = fakeWindow(url);
+    const { result: params, warnings } = captureWarnings(() =>
+      consumeRedirectParams(win)
+    );
+    assert.equal(params.accessToken, token, url);
+    assert.deepEqual(replaced, [expected], url);
+    assert.equal(warnings.length, 1, url);
+  }
+});
+
+test('an empty query value is stripped and not used', () => {
+  const { win, replaced } = fakeWindow('/p?accessToken=&x=1');
+
+  const { result: params } = captureWarnings(() => consumeRedirectParams(win));
+
+  assert.equal(params.accessToken, null);
+  assert.deepEqual(replaced, ['/p?x=1']);
+});
+
+test('uses the fragment over the query and strips both copies', () => {
   const { win, replaced } = fakeWindow('/p?accessToken=old#accessToken=new');
 
-  assert.equal(consumeRedirectParams(win).accessToken, 'new');
+  const { result: params, warnings } = captureWarnings(() =>
+    consumeRedirectParams(win)
+  );
+
+  assert.equal(params.accessToken, 'new');
   assert.deepEqual(replaced, ['/p']);
+  assert.equal(warnings.length, 1);
+});
+
+test('falls back to the query when the fragment token is empty', () => {
+  const { win, replaced } = fakeWindow('/p?accessToken=q#accessToken=');
+
+  const { result: params } = captureWarnings(() => consumeRedirectParams(win));
+
+  assert.equal(params.accessToken, 'q');
+  assert.deepEqual(replaced, ['/p']);
+});
+
+test('does not warn when the token is only in the fragment', () => {
+  const { win } = fakeWindow('/p#accessToken=t');
+
+  const { warnings } = captureWarnings(() => consumeRedirectParams(win));
+
+  assert.deepEqual(warnings, []);
 });
 
 test('leaves a URL without redirect parameters alone', () => {

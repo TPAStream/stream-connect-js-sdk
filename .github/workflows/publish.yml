@@ -1,0 +1,60 @@
+# Publishes stream-connect-sdk to npm with trusted publishing (OIDC):
+# no npm token is stored anywhere, and provenance is attached
+# automatically.
+#
+# One-time setup on npmjs.com (needs a package owner):
+#   package stream-connect-sdk > Settings > Trusted publisher > GitHub Actions
+#     Organization or user: TPAStream
+#     Repository:           stream-connect-js-sdk
+#     Workflow filename:    publish.yml
+#
+# This private repo is synced to the public TPAStream repo by release
+# pull requests. The job only runs in the public repo; here it is a no-op.
+name: Publish
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'TPAStream/stream-connect-js-sdk'
+    # Pinned: Playwright 1.60 does not support ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - name: Update npm
+        run: npm install -g npm@latest
+      - name: Install modules
+        run: npm ci
+      - name: Lint, type check and unit tests
+        run: npm test
+      - name: Build bundles
+        run: npm run build
+      - name: Install Chromium for the smoke test
+        run: npx playwright install --with-deps chromium
+      - name: Smoke test the built bundles
+        env:
+          SMOKE_REQUIRE_BROWSER: "1"
+        run: node --test scripts/smoke/bundle-smoke.test.mjs
+      - name: Check the release tag matches package.json
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          expected="v$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "$expected" ]; then
+            echo "Release tag $TAG does not match package.json version (expected $expected)" >&2
+            exit 1
+          fi
+      - name: Publish
+        run: npm publish

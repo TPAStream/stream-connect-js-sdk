@@ -47,7 +47,13 @@ module.exports = {
       }
     ]
   },
-  plugins: [new webpack.ProvidePlugin({})],
+  plugins: [
+    new webpack.ProvidePlugin({}),
+    // Single source of truth for the version: package.json.
+    new webpack.DefinePlugin({
+      __SDK_VERSION__: JSON.stringify(require('./package.json').version)
+    })
+  ],
   output: {
     path: __dirname,
     filename: '[name].js',

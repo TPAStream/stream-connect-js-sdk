@@ -2,11 +2,13 @@
  * Read, and remove from the address bar, the parameters a Patient Access
  * API return can put on the host page's URL:
  *
- *  - `accessToken`: a connect access token. Accepted in the URL fragment
- *    (`#accessToken=…`) and, for older integrations, in the query string
- *    (`?accessToken=…`). A fragment is never sent to the host's web
- *    server, so it stays out of the host's access logs; a query parameter
- *    does not. The fragment wins when both are present.
+ *  - `accessToken`: a connect access token, in the URL fragment
+ *    (`#accessToken=...`) or, deprecated, in the query string
+ *    (`?accessToken=...`). A fragment is never sent to the host's web
+ *    server, so it stays out of the host's access logs; a query string
+ *    is not. The fragment wins when both are present. The query form
+ *    is read exactly as 0.8.8 read it (the first value), and one
+ *    console warning asks the integrator to move to the fragment.
  *  - `?forceTPAStreamSdkEnd=1`: set on the return address the SDK builds
  *    in setStep4 when `enablePatientAccessAPISinglePage` is on. It flags
  *    the single-page OAuth return.
@@ -22,6 +24,9 @@ export interface RedirectLocation {
   search: string;
   hash: string;
 }
+
+export const QUERY_TOKEN_WARNING =
+  '[stream-connect-sdk] The "?accessToken=" query-string form of the connect access token is deprecated. It still works in this version but will stop working in a future version. Pass the token in the URL fragment instead ("#accessToken=..."): a query string reaches your web server\'s logs, a fragment does not. See https://github.com/TPAStream/stream-connect-js-sdk/blob/master/docs/migration-0.8-to-0.9.md';
 
 export interface RedirectWindow {
   location: RedirectLocation;
@@ -82,6 +87,7 @@ export const consumeRedirectParams = (win: RedirectWindow): RedirectParams => {
 
   let mutated = fragment.hash !== win.location.hash;
   if (search.has('accessToken')) {
+    console.warn(QUERY_TOKEN_WARNING);
     search.delete('accessToken');
     mutated = true;
   }

@@ -189,9 +189,13 @@ every load.
 
 The SDK still accepts a token on the URL, for integrations that put
 one there themselves: `#accessToken=...` in the fragment (from 0.8.8;
-a fragment is never sent to your web server) or `?accessToken=...` in
-the query string. It uses that token in place of `connectAccessToken`
-and strips it from the URL via `history.replaceState`.
+a fragment is never sent to your web server). It uses that token in
+place of `connectAccessToken` and strips it from the URL via
+`history.replaceState`. The `?accessToken=...` query-string form is
+deprecated because a query string reaches server logs and Referer
+headers. It still works in 0.9.0 (the SDK uses it, strips it and logs
+one console warning) and will be removed in a later version. When
+both are present, the fragment wins.
 
 Note: `replaceState` runs after the SDK script loads, so any
 resources or third-party scripts loaded by the host page *before*

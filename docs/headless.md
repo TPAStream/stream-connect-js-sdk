@@ -81,7 +81,7 @@ Both rely on the SDK's `tpa-*` utility classes. In the headless bundle those cla
 1. **Style them yourself.** The hero is `.tpa-sdk-root > [data-tpa-hero]`; the panel is `[data-tpa-panel]`. Style with your own CSS to match your design system.
 2. **Hide them entirely** and provide your own 2FA UI. Subscribe to the same SSE stream the hero uses via... actually, this isn't currently exposed as a public API. If you need full 2FA control without the hero, file an issue — we'll plumb it.
 
-The Terms-of-Use Dialog is mounted only when the user clicks "View Terms of Use" in your custom form (which calls `toggleTermsOfUse()` from the credentials callback payload). It uses the styled Dialog component; in headless mode it renders as an unstyled overlay. Style it via `.tpa-sdk-root [role="dialog"]` or pre-fetch the terms HTML yourself and render in your own modal.
+The Terms-of-Use Dialog is mounted only when the user clicks "View Terms of Use" in your custom form (which calls `toggleTermsOfUse()` from the credentials callback payload). It uses the styled Dialog component; in headless mode it renders as an unstyled overlay. Style it via `.tpa-sdk-root [role="dialog"]` or pre-fetch the terms yourself and render them in your own modal. If you do, render `sanitized_html` from `GET /sdk-api/terms_of_service`, which the server has sanitized, or `text` as plain text. Do not insert `html_string` into your page: it is not sanitized.
 
 ## What's NOT in the headless bundle
 
