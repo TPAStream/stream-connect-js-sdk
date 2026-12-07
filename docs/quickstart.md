@@ -18,8 +18,8 @@ Here is what the test htmlscript looks like.
 </html>
 ```
 
-`<script src="https://app.tpastream.com/static/js/sdk.js"></script>` in the head will bring down the latest version of the StreamConnect SDK. If you need to pin to a specific version, change the src to something like
-`<script src="https://app.tpastream.com/static/js/sdk-v-0.8.7.js"></script>`. Pinned versions remain available indefinitely.
+`<script src="https://app.tpastream.com/static/js/sdk.js"></script>` in the head will bring down the latest version of the StreamConnect SDK. That is convenient for this walkthrough, but a production page should pin a version so a new release never changes your page without a deploy. To pin, change the src to something like
+`<script src="https://app.tpastream.com/static/js/sdk-v-0.9.0.js"></script>`. Pinned versions remain available indefinitely.
 
 The 0.8 SDK is visually self-contained: it does not require Bootstrap, jQuery, FontAwesome, or any other host-page CSS. Host pages that already load Bootstrap can keep doing so without conflict. SDK styles use a `tpa-` class prefix to avoid name collisions with host CSS, and the reset/theme variables are wrapped under `.tpa-sdk-root` so they only affect the SDK subtree.
 
@@ -208,9 +208,11 @@ doneEasyEnroll: (data) => {
 }
 ```
 
-Full RN walkthrough including PAA-redirect handling is in [`sdk-hook/docs/README.md`](../sdk-hook/docs/README.md#recommended-webview-pattern-for-react-native).
+#### Patient Access API carriers in a WebView
 
-> **Note on `stream-connect-sdk-hook`**: the separate headless hook package on npm (v0.6.x) is deprecated in favor of the WebView pattern above. Existing integrations keep working but won't receive feature updates. See the hook docs for the deprecation notice and migration guidance.
+If you use `enablePatientAccessAPI: true`, the carrier sends the member to its own sign-in page and then back. In a WebView, that page must load inside the same WebView: if you open it in the system browser you lose the SDK's state. The simplest path is `enablePatientAccessAPISinglePage: true`, so the member returns to your SDK page, which loads the SDK with a `connectAccessToken` you mint on your server for that page load and picks up where the member left off. Do not rely on the return address to carry a token: TPAStream does not add one, and the `?accessToken=` query form is ignored since 0.9.0 (the fragment form, `#accessToken=...`, is read). The full step-by-step flow, including the popup variant and `webViewDelegation`, is in [Patient Access API (Interop)](./interop.md#step-by-step).
+
+> **Note on `stream-connect-sdk-hook`**: the React Native hook package (v0.6.x) was removed from this repository in 0.9.0. Embed the web SDK in a WebView as shown above. The published 0.6.2 tarball on npm still installs for existing integrations but receives no updates.
 
 ### Android (Java)
 

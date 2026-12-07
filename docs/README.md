@@ -1,6 +1,6 @@
 # stream-connect-sdk docs
 
-Reference for the 0.8 SDK. Start with the quickstart and the migration
+Reference for the 0.9 SDK. Start with the quickstart and the migration
 guide; reach for the rest as needed.
 
 ## Getting started
@@ -44,9 +44,9 @@ guide; reach for the rest as needed.
 
 ## Other packages in this repo
 
-* [`stream-connect-sdk-hook` (v0.6.2, deprecated)](../sdk-hook/docs/README.md):
-  a separate React Native / headless hook package on its own release
-  line. **Deprecated** in favor of the WebView pattern documented in
+* `stream-connect-sdk-hook` (v0.6.2): the React Native hook package was
+  **removed** from this repository in 0.9.0. Embed the main SDK in a
+  WebView instead; see
   [Quickstart > Mobile](./quickstart.md#mobile-android-ios-react-native).
-  The published 0.6.2 tarball keeps working for existing integrations;
-  new ones should embed the main SDK in a WebView.
+  The published 0.6.2 tarball still installs but receives no updates.
+* [Migrating from 0.8 to 0.9](./migration-0.8-to-0.9.md)

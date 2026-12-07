@@ -1,0 +1,17 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      # Version updates for development-only packages arrive as one pull
+      # request. Security updates are not grouped.
+      dev-dependencies:
+        dependency-type: development
+        applies-to: version-updates
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

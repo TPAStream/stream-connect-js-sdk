@@ -2,6 +2,8 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState
 } from 'react';
@@ -17,14 +19,14 @@ import {
   getTerms,
   postCredentials
 } from '../services/requests';
+import type { ServerContent } from '../services/serverContent';
 import type {
   StreamEmployer,
   StreamPayer,
   StreamPolicyHolder,
   StreamPolicyHolderShort,
   StreamTenant,
-  StreamUser,
-  ValidateCredsResponse
+  StreamUser
 } from '../types';
 import type { SDKInitOptions } from '../types-init';
 import { Alert } from '../ui/Alert';
@@ -41,9 +43,11 @@ import { FixCredentials } from './FixCredentials';
 import { PolicyHolderDetail } from './PolicyHolderDetail';
 import { SelectEnrollProcess } from './SelectEnrollProcess';
 import { TermsOfUse } from './TermsOfUse';
+import { credentialsFormKey, withTermsOverlay } from './credentialsResolver';
 import { enrollmentParams } from './enrollmentParams';
+import { createEntryGate, valueKey } from './entryGate';
 
-const VERSION = '0.8.8';
+const VERSION = __SDK_VERSION__;
 
 // The id comes from the browser's cryptographic generator. `randomUUID`
 // needs a secure context; `getRandomValues` does not, so it covers
@@ -81,17 +85,15 @@ interface SDKState {
   taskId: string | null;
   taskToken: string | null;
   policyHolderId: number | null;
-  endMessage: string | null;
   credentialsValid: boolean | null;
   streamPolicyHolder: StreamPolicyHolder | null;
   finishedEasyEnrollPending: boolean | null;
-  termsHtmlString: string | null;
-  twoFactorAuth: ValidateCredsResponse | null;
-  twoFactorAuthState: string | null;
-  validationState: string | null;
+  terms: ServerContent | null;
   error: string | null;
-  restartFlow: boolean;
-  formData: Record<string, unknown> | null;
+  // No copy of the credentials form's values lives here. Up to 0.8.8 a
+  // `formData` field held one (password included) from "View Terms of
+  // Use" until the next submit, and it prefilled the next form mounted,
+  // even another carrier's. See initialCredentialValues.
 }
 
 const defaultState: SDKState = {
@@ -107,17 +109,11 @@ const defaultState: SDKState = {
   taskId: null,
   taskToken: null,
   policyHolderId: null,
-  endMessage: null,
   credentialsValid: null,
   streamPolicyHolder: null,
   finishedEasyEnrollPending: null,
-  termsHtmlString: null,
-  twoFactorAuth: null,
-  twoFactorAuthState: null,
-  validationState: null,
-  error: null,
-  restartFlow: false,
-  formData: null
+  terms: null,
+  error: null
 };
 
 export const SDK = (props: SDKProps) => {
@@ -341,8 +337,6 @@ export const SDK = (props: SDKProps) => {
           dependent: dependent ?? prev.dependent,
           termsOfUse: false,
           step: 4,
-          twoFactorAuth: null,
-          twoFactorAuthState: null,
           taskId: null
         }));
         return;
@@ -356,8 +350,6 @@ export const SDK = (props: SDKProps) => {
           streamPayer: payer,
           termsOfUse: false,
           step: 4,
-          twoFactorAuth: null,
-          twoFactorAuthState: null,
           taskId: null
         }));
         return;
@@ -393,8 +385,6 @@ export const SDK = (props: SDKProps) => {
             streamPayer: payerResponse,
             termsOfUse: false,
             step: 4,
-            twoFactorAuth: null,
-            twoFactorAuthState: null,
             taskId: null
           }));
         })
@@ -474,7 +464,6 @@ export const SDK = (props: SDKProps) => {
         state.streamUser,
         state.streamEmployer.id
       );
-      setState((prev) => ({ ...prev, formData: null }));
       props.donePostCredentials?.({ params });
 
       if (interopPhId) {
@@ -506,6 +495,10 @@ export const SDK = (props: SDKProps) => {
             fetchedPh = phData;
             // Fire the legacy terminal callback so integrations relying on
             // doneEasyEnroll keep getting a terminal event for PAA carriers.
+            // Only in the non-blocking flow: with realTimeVerification off
+            // the step-5 end widget (or its renderEndWidget: false effect)
+            // fires it, and firing here too made it arrive twice.
+            if (!useNonBlockingValidation) return;
             props.doneEasyEnroll?.({
               policyHolder: phData,
               payer: state.streamPayer,
@@ -670,8 +663,7 @@ export const SDK = (props: SDKProps) => {
                 taskId: null,
                 taskToken: null,
                 streamUser: user ?? prev.streamUser,
-                step: returnStep,
-                formData: null
+                step: returnStep
               }));
             })
             .catch(() => {
@@ -685,8 +677,7 @@ export const SDK = (props: SDKProps) => {
                 streamPolicyHolder: null,
                 taskId: null,
                 taskToken: null,
-                step: returnStep,
-                formData: null
+                step: returnStep
               }));
             });
           return;
@@ -757,33 +748,35 @@ export const SDK = (props: SDKProps) => {
     ]
   );
 
+  // The optional argument stays in the signature because headless
+  // integrations receive this function (doneStep4 / doneCreatedForm)
+  // and may pass their form values to it. It is ignored: the SDK
+  // keeps no copy of credential form values.
   const toggleTermsOfUse = useCallback(
-    (formData?: Record<string, unknown>) => {
-      if (formData) setState((prev) => ({ ...prev, formData }));
-      if (!state.termsHtmlString) {
+    (_ignoredFormData?: Record<string, unknown>) => {
+      if (!state.terms) {
         if (!state.streamUser) return;
         // Open the overlay immediately. TermsOfUse renders a spinner
-        // inside the Dialog while termsHtmlString is empty so the
+        // inside the Dialog while the terms are not loaded so the
         // user gets feedback without us flipping the wizard-level
         // `loading` flag (which would unmount the credential form
-        // underneath the overlay and produce a visible blink before
-        // the fetch resolved).
-        setState((prev) => ({ ...prev, termsOfUse: true }));
+        // underneath the overlay and lose what the member typed).
+        setState((prev) => withTermsOverlay(prev, true));
         getTerms({ email: state.streamUser.email })
-          .then((html) => {
-            setState((prev) => ({ ...prev, termsHtmlString: html }));
+          .then((terms) => {
+            setState((prev) => ({ ...prev, terms }));
           })
           .catch(() => {
             // Close the overlay on fetch failure so the user isn't
             // stuck staring at a spinner that will never resolve.
             // They can re-trigger from the form.
-            setState((prev) => ({ ...prev, termsOfUse: false }));
+            setState((prev) => withTermsOverlay(prev, false));
           });
       } else {
-        setState((prev) => ({ ...prev, termsOfUse: !prev.termsOfUse }));
+        setState((prev) => withTermsOverlay(prev, 'toggle'));
       }
     },
-    [state.termsHtmlString, state.streamUser]
+    [state.terms, state.streamUser]
   );
 
   // The init request takes a `restartFlow` argument instead of
@@ -979,8 +972,6 @@ export const SDK = (props: SDKProps) => {
                 streamPayer: payerResponse,
                 termsOfUse: false,
                 step: 4,
-                twoFactorAuth: null,
-                twoFactorAuthState: null,
                 taskId: null
               }));
             })
@@ -1023,7 +1014,7 @@ export const SDK = (props: SDKProps) => {
   // is empty-deps and only fires once, so the controller would sit on
   // `loading: true` forever without a manual re-fire here.
   const restartProcess = useCallback(() => {
-    setState({ ...defaultState, restartFlow: true });
+    setState(defaultState);
     makeInitRequest(true);
   }, [makeInitRequest]);
 
@@ -1033,6 +1024,153 @@ export const SDK = (props: SDKProps) => {
     makeInitRequest();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ----------------------------------------------------------------
+  //     Headless callbacks: doneStep3, doneStep4, doneEasyEnroll
+  // ----------------------------------------------------------------
+  // With renderChoosePayer / renderPayerForm / renderEndWidget set to
+  // false, the integrator builds its own UI from these callbacks. They
+  // used to be called from the render helpers, so every re-render (a
+  // live-validation update, the terms overlay opening) called them
+  // again and the integrator remounted its picker or form. They now
+  // fire from layout effects (right after the commit that shows the
+  // step, before paint): once per entry into the step, and for step 4
+  // once per carrier. doneStep3 also re-fires when its data changes by
+  // value (see below). doneStep4 does not need to: its payer, tenant
+  // and email are only set on entering step 4. The headless
+  // doneEasyEnroll must not: it is the one terminal event per
+  // completed enrollment, so it never repeats, even if a background
+  // refresh replaces the user object while step 5 shows. The entry gates keep React StrictMode's double effect run
+  // from firing twice.
+  //
+  // The functions handed to the integrator are stable wrappers that
+  // call the latest closure, so one captured at step entry still acts
+  // on current state (toggleTermsOfUse after the terms have loaded,
+  // validateCreds after the form data changed).
+  const latest = useRef({
+    setStep3,
+    setStep4,
+    validateCreds,
+    toggleTermsOfUse,
+    restartProcess
+  });
+  useLayoutEffect(() => {
+    latest.current = {
+      setStep3,
+      setStep4,
+      validateCreds,
+      toggleTermsOfUse,
+      restartProcess
+    };
+  });
+  const [headless] = useState(() => ({
+    setStep3: () => latest.current.setStep3(),
+    setStep4: (args: Parameters<typeof setStep4>[0]) =>
+      latest.current.setStep4(args),
+    validateCreds: (args: Parameters<typeof validateCreds>[0]) =>
+      latest.current.validateCreds(args),
+    toggleTermsOfUse: (formData?: Record<string, unknown>) =>
+      latest.current.toggleTermsOfUse(formData),
+    restartProcess: () => latest.current.restartProcess(),
+    step3Gate: createEntryGate(),
+    step4Gate: createEntryGate(),
+    step5Gate: createEntryGate()
+  }));
+
+  const onStep = (step: number) => !state.loading && state.step === step;
+
+  // doneStep3 also re-fires, while the member stays on the picker,
+  // when the data it hands over changes BY VALUE. The common case: a
+  // validation finishes in the background, the user refetch adds the
+  // carrier to usedPayers, and the integrator's own picker must show
+  // it. A refetch that returns equal data gets a new object identity
+  // but the same valueKey, so it does not re-fire.
+  const step3Data = useMemo(() => {
+    if (!state.streamUser || !state.streamPayers || !state.streamEmployer) {
+      return null;
+    }
+    const data = {
+      usedPayers: state.streamUser.policy_holders.map((ph) => ph.payer_id),
+      dropDown: state.streamEmployer.show_all_payers_in_easy_enroll,
+      streamPayers: state.streamPayers,
+      streamEmployer: state.streamEmployer
+    };
+    return { data, key: valueKey(data) };
+  }, [state.streamUser, state.streamPayers, state.streamEmployer]);
+  const headlessStep3Key =
+    props.renderChoosePayer === false && onStep(3) && step3Data
+      ? `step3:${step3Data.key}`
+      : null;
+  useLayoutEffect(() => {
+    if (!headless.step3Gate(headlessStep3Key)) return;
+    if (!step3Data) return;
+    props.doneStep3?.({ choosePayer: headless.setStep4, ...step3Data.data });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [headlessStep3Key]);
+
+  const headlessStep4Key =
+    props.renderPayerForm === false &&
+    onStep(4) &&
+    state.streamPayer &&
+    state.streamTenant
+      ? `step4:${state.streamPayer.id}`
+      : null;
+  useLayoutEffect(() => {
+    if (!headless.step4Gate(headlessStep4Key)) return;
+    if (!state.streamPayer || !state.streamTenant) return;
+    props.doneStep4?.({
+      streamPayer: state.streamPayer,
+      formJsonSchema: state.streamPayer.onboard_form,
+      tenantTerms: state.streamTenant.terms_of_use,
+      streamTenant: state.streamTenant,
+      // Back-compat with 0.7.7 which surfaced `logoUrl` as a
+      // top-level convenience field sourced from the *tenant* logo
+      // (the deleted 0.7.7 test asserted logoUrl === tenant.logo_url).
+      // Custom render-prop integrators that read it for tenant
+      // branding keep working.
+      logoUrl:
+        (state.streamTenant as { logo_url?: string } | null)?.logo_url ?? null,
+      toggleTermsOfUse: headless.toggleTermsOfUse,
+      returnToChoosePayer: headless.setStep3,
+      validateCreds: headless.validateCreds,
+      email: state.streamUser?.email
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [headlessStep4Key]);
+
+  const headlessStep5Key =
+    props.renderEndWidget === false &&
+    onStep(5) &&
+    state.streamTenant &&
+    state.streamUser &&
+    state.streamEmployer
+      ? 'step5'
+      : null;
+  useLayoutEffect(() => {
+    if (!headless.step5Gate(headlessStep5Key)) return;
+    // `credValid` is the canonical success/failure signal that the
+    // end widget + this callback both branch on. With
+    // realTimeVerification disabled the SDK trusts the submit
+    // unconditionally (legacy 0.7-era submit-and-trust path).
+    const credValid = props.realTimeVerification
+      ? state.credentialsValid
+      : true;
+    const payer = state.streamPayer;
+    props.doneEasyEnroll?.({
+      tenant: state.streamTenant,
+      payer,
+      user: state.streamUser,
+      policyHolder: state.streamPolicyHolder,
+      employer: state.streamEmployer,
+      credentialsValid: credValid,
+      pending: state.finishedEasyEnrollPending,
+      endingMessage: null,
+      returnFlowFunction: credValid
+        ? headless.restartProcess
+        : () => headless.setStep4({ payer: payer || undefined })
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [headlessStep5Key]);
 
   // ----------------------------------------------------------------
   //                       Step render helpers
@@ -1112,15 +1250,9 @@ export const SDK = (props: SDKProps) => {
     }
     if (props.renderChoosePayer === false) {
       // Custom-render path: the integrator drives the picker UI from
-      // the doneStep3 callback. We return an empty div so the
-      // surrounding layout still has a node.
-      props.doneStep3?.({
-        choosePayer: setStep4,
-        usedPayers: state.streamUser.policy_holders.map((ph) => ph.payer_id),
-        dropDown: state.streamEmployer.show_all_payers_in_easy_enroll,
-        streamPayers: state.streamPayers,
-        streamEmployer: state.streamEmployer
-      });
+      // the doneStep3 callback (fired by the headless effect above).
+      // We return an empty div so the surrounding layout still has a
+      // node.
       return <div />;
     }
     return (
@@ -1148,7 +1280,7 @@ export const SDK = (props: SDKProps) => {
     const termsOverlay = (
       <TermsOfUse
         open={state.termsOfUse}
-        termsHtmlString={state.termsHtmlString || ''}
+        terms={state.terms}
         onClose={() => toggleTermsOfUse()}
         doneTermsOfService={props.doneTermsOfService}
       />
@@ -1156,44 +1288,31 @@ export const SDK = (props: SDKProps) => {
 
     if (props.renderPayerForm === false) {
       // Custom-render path: the integrator drives the credentials
-      // form from the doneStep4 callback. We still mount TermsOfUse
-      // so toggleTermsOfUse() in the integrator's callback renders
-      // the modal as the public docs document.
-      props.doneStep4?.({
-        streamPayer: state.streamPayer,
-        formJsonSchema: state.streamPayer.onboard_form,
-        tenantTerms: state.streamTenant.terms_of_use,
-        streamTenant: state.streamTenant,
-        // Back-compat with 0.7.7 which surfaced `logoUrl` as a
-        // top-level convenience field sourced from the *tenant* logo
-        // (the deleted 0.7.7 test asserted logoUrl === tenant.logo_url).
-        // Custom render-prop integrators that read it for tenant
-        // branding keep working.
-        logoUrl:
-          (state.streamTenant as { logo_url?: string } | null)?.logo_url ??
-          null,
-        toggleTermsOfUse,
-        returnToChoosePayer: setStep3,
-        validateCreds,
-        email: state.streamUser?.email
-      });
+      // form from the doneStep4 callback (fired by the headless effect
+      // above). We still mount TermsOfUse so toggleTermsOfUse() in the
+      // integrator's callback renders the modal as the public docs
+      // document.
       return termsOverlay;
     }
     // Default: render the credentials form with the terms overlay
     // portaled on top. EnterCredentials stays mounted underneath so
-    // form state survives the round trip. Factored into a helper so the
-    // PolicyHolderDetail gate (below) can reveal the same form with its
-    // back button rewired to the status view instead of the carrier list.
+    // form state survives the round trip; it is the only place the
+    // typed values (password included) live. The key gives each
+    // carrier and policy holder its own form instance, so typed values
+    // can never carry over to another carrier. Factored into a helper
+    // so the PolicyHolderDetail gate (below) can reveal the same form
+    // with its back button rewired to the status view instead of the
+    // carrier list.
     const renderCredentialsForm = (
       returnToStep2: false | (() => void),
       returnToStep3: false | (() => void)
     ) => (
       <>
         <EnterCredentials
+          key={credentialsFormKey(state.streamPayer!.id, state.policyHolderId)}
           streamPayer={state.streamPayer!}
           streamPolicyHolder={state.streamPolicyHolder}
           tenantTerms={state.streamTenant!.terms_of_use}
-          formData={state.formData}
           email={state.streamUser?.email || ''}
           streamTenant={state.streamTenant!}
           toggleTermsOfUse={toggleTermsOfUse}
@@ -1281,19 +1400,9 @@ export const SDK = (props: SDKProps) => {
 
     if (props.renderEndWidget === false) {
       // Custom-render path: integrator drives the end screen from
-      // the doneEasyEnroll callback. We return an empty div so the
-      // surrounding fragment still has a node.
-      props.doneEasyEnroll?.({
-        tenant: state.streamTenant,
-        payer: state.streamPayer,
-        user: state.streamUser,
-        policyHolder: state.streamPolicyHolder,
-        employer: state.streamEmployer,
-        credentialsValid: credValid,
-        pending: state.finishedEasyEnrollPending,
-        endingMessage: state.endMessage,
-        returnFlowFunction: returnFn
-      });
+      // the doneEasyEnroll callback (fired by the headless effect
+      // above). We return an empty div so the surrounding fragment
+      // still has a node.
       return <div />;
     }
     return (
@@ -1305,7 +1414,7 @@ export const SDK = (props: SDKProps) => {
         employer={state.streamEmployer}
         credentialsValid={credValid}
         pending={state.finishedEasyEnrollPending}
-        endingMessage={state.endMessage}
+        endingMessage={null}
         returnToPage={returnFn}
         doneEasyEnroll={props.doneEasyEnroll}
       />

@@ -53,11 +53,14 @@ it indicates a bundle that's older than any pinned release.
 
 ### `You must have a connect access token enabled and set to use fix-credentials functionality.`
 
-The `fixCredentials: true` init option requires a
-`connectAccessToken`. Mint one server-side via
+The SDK no longer raises this error (it went away in 0.8, when the
+`fixCredentials` option stopped doing anything; the option itself was
+removed in 0.9.0). Member-portal (fix-credentials) mode needs a
+`connectAccessToken`: mint one server-side via
 `POST /api/create-connect-token` (see
 [Connect Access Token](./connect-access-token.md)) and pass it to
-`StreamConnect`.
+`StreamConnect`. Without one, the SDK shows the standard choose-payer
+flow.
 
 ### `You must include a redirect URL in your sdk-token config to enable interoperability`
 
@@ -136,7 +139,11 @@ real terminal state rather than asking the user to re-submit.
 
 Generic transient error from the cred-submit POST. Often a brief
 backend hiccup; user retry usually clears it. Surfaced in the inline
-form error and via `handleFormErrors` so your host page can log.
+form error and via `handleFormErrors` so your host page can log. The
+error passed to `handleFormErrors` (and to `doneGetSDK` when the
+initial bootstrap fails) is safe to log: the request body and every
+token header read `[redacted]`. See
+[`handleFormErrors`](./client-usage.md#handleformerrors).
 
 ### `Connection failed` / `<carrier-specific message>`
 

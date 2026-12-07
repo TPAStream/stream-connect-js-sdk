@@ -10,7 +10,7 @@ import { consumeRedirectParams as consumeUrlRedirectParams } from './redirectPar
 // stylesheet so customers driving their own UI via the renderXxx
 // callbacks aren't forced to ship our ~50 KB of Tailwind output.
 
-const VERSION = '0.8.8';
+const VERSION = __SDK_VERSION__;
 
 const ORIGIN_POLICY_DOCS_URL =
   'https://developers.tpastream.com/connect/origin-policy';
@@ -99,18 +99,6 @@ const normalizeOptions = (opts: SDKInitOptions): SDKInitOptions => {
     );
     out.enablePatientAccessAPISinglePage = opts.enableInteropSinglePage;
   }
-  // `fixCredentials` is deprecated in 0.8: the SDK now derives
-  // member-portal mode from `connectAccessToken` presence, which was
-  // already the de-facto gate (the backend `/sdk-api/fix-credentials`
-  // endpoint requires a connect access token, so there was never a
-  // valid `fixCredentials: true` without one). The legacy flag is
-  // accepted but ignored.
-  if (opts.fixCredentials !== undefined && !warnedKeys.has('fixCredentials')) {
-    warnedKeys.add('fixCredentials');
-    console.warn(
-      '[stream-connect-sdk] Init option "fixCredentials" is deprecated in 0.8 and ignored. Member-portal mode is now derived automatically from the presence of "connectAccessToken"; pass that alone and remove "fixCredentials" from your init() call.'
-    );
-  }
   // sdkToken is the legacy name for apiToken; both have always been
   // accepted as init options. Map sdkToken -> apiToken so downstream
   // code (sdkHttpMaker, requests) only has to read one field.
@@ -156,8 +144,8 @@ const normalizeOptions = (opts: SDKInitOptions): SDKInitOptions => {
 
 /**
  * Pull the post-redirect params the Patient Access API flow relies on
- * (see `redirectParams.ts`): an `accessToken` in the fragment or the
- * legacy query string, which takes precedence over the
+ * (see `redirectParams.ts`): an `accessToken` in the URL fragment (the
+ * query string form was removed in 0.9.0), which takes precedence over the
  * `connectAccessToken` init option, and the `?forceTPAStreamSdkEnd=1`
  * single-page return flag, which shows a "Connected" toast and lands on
  * the carrier picker (see `interopReturn` in SDK.tsx). Both are stripped

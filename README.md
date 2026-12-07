@@ -4,6 +4,10 @@
 
 ## Version
 
+### 0.9.0
+
+Security and packaging release with a few breaking removals. The connect access token is read only from the URL fragment (`#accessToken=...`); a `?accessToken=` query value is ignored and stripped. The init options `realtimeTimeout`, `maxRetries` and `fixCredentials` and the React Native hook are removed. Errors passed to callbacks carry a redacted request config, so a failed credential submit no longer exposes the member's password or your tokens. Carrier help articles and the Terms of Use are shown from HTML the TPA Stream server sanitizes, so the SDK no longer bundles DOMPurify or a Markdown renderer. The package has zero runtime dependencies, ships TypeScript types, and `sdk.js` is about 100 KB smaller. Headless `doneStep3`, `doneStep4` and `doneEasyEnroll` now fire once per step. Read the [0.8 to 0.9 migration guide](docs/migration-0.8-to-0.9.md).
+
 ### 0.8.8
 
 The credential submit (add or fix a carrier) now sends the member's email as `user_email` instead of the whole user object, so the request no longer grows with each carrier the member has. No API change: the server already reads `user_email`.
@@ -50,6 +54,49 @@ This SDK embeds the [EasyEnrollment platform](https://www.easyenrollment.net) in
 
 Latest highlights below. The full per-version changelog lives in
 [CHANGELOG.md](./CHANGELOG.md).
+
+### 0.9.0 highlights
+
+Breaking changes (see the [migration guide](./docs/migration-0.8-to-0.9.md)):
+
+* The connect access token is read only from the URL fragment
+  (`#accessToken=...`). A `?accessToken=` query value is ignored,
+  stripped from the address bar, and reported with one console warning.
+* The init options `realtimeTimeout`, `maxRetries` and `fixCredentials`
+  are removed. They did nothing. Passing them does not throw.
+* The React Native hook (`stream-connect-sdk-hook`) is removed. Embed
+  the web SDK in a WebView.
+* Errors passed to `handleFormErrors` and `doneGetSDK` carry a redacted
+  request config: bodies and secret headers read `[redacted]`.
+* `_overrideBaseUrl` accepts only `https://` (plain `http://` only for
+  `localhost`).
+* Carrier help articles and the Terms of Use are rendered from HTML the
+  TPA Stream server sanitizes (`article_html`, `sanitized_html`), with a
+  plain-text fallback. Integrators need do nothing. The SDK no longer
+  bundles DOMPurify or a Markdown renderer.
+
+Security:
+
+* Credentials and tokens are redacted from errors and console output.
+* No client-side HTML sanitizer dependency is left to patch.
+* The widget keeps no copy of typed credentials outside the form.
+
+Fixes:
+
+* Headless `doneStep3` and `doneStep4` fire once per step entry, and
+  `doneEasyEnroll` fires exactly once per enrollment.
+* The popup check for redirect carriers stops when the popup closes,
+  after 10 minutes, or on unmount.
+
+Packaging:
+
+* Zero runtime dependencies (react-hook-form, DOMPurify, marked, axios
+  and zod are gone), TypeScript types, the MIT licence and third-party
+  notices are included.
+* `sdk.js` is 496,488 bytes, down from 595,569 in 0.8.8.
+  `sdk-headless.js` is 468,998 bytes, down from 568,078.
+* Releases are intended to be published from continuous integration
+  with provenance.
 
 ### 0.8.8 highlights
 
@@ -220,6 +267,7 @@ Common entry points:
 * [Quickstart](docs/quickstart.md)
 * [Client Usage](docs/client-usage.md): full init option reference
 * [Migrating from 0.7.x to 0.8](docs/migration-0.7-to-0.8.md)
+* [Migrating from 0.8.x to 0.9](docs/migration-0.8-to-0.9.md)
 * [SDK Flow](docs/sdk-flow.md)
 * [Two-Factor Authentication](docs/two-factor.md)
 * [Fix Credentials](docs/fix-credentials.md)
@@ -230,29 +278,26 @@ Common entry points:
 * [FAQ](docs/faq.md)
 
 The separate React Native hook package (`stream-connect-sdk-hook@0.6.2`)
-is **soft-deprecated** in favor of embedding the main SDK in a WebView.
-The published 0.6.2 tarball on npm keeps working for existing
-integrations; we're not republishing because the hook's source
-imports from `assets/shared/` which the 0.8 rewrite deleted, and
-the right path for new integrations is the WebView pattern anyway.
-See [`sdk-hook/docs/README.md`](sdk-hook/docs/README.md) for the
-deprecation notice and recommended pattern;
+was **removed** from this repository in 0.9.0. Embed the main SDK in a
+WebView instead; the published 0.6.2 tarball on npm still installs but
+receives no updates.
 [Quickstart > Mobile](docs/quickstart.md#mobile-android-ios-react-native)
 has end-to-end examples.
 
 ## Development Commands
 
 ```
-npm install                # install dependencies
-npm run build              # build sdk.js (production bundle)
+npm ci                     # install dependencies
+npm run build              # build sdk.js, sdk-headless.js and types/
 npm run format             # biome check --write across assets/
-npm test                   # lint + typecheck (runs both below)
+npm test                   # lint + typecheck + unit tests (runs all three below)
 npm run test:lint          # biome check assets/
 npm run test:types         # tsc --noEmit
+npm run test:unit          # node --test over assets/**/*.test.ts
 ```
 
-Bump the `version` in `package.json` with each release and update
-[CHANGELOG.md](./CHANGELOG.md).
+Bump the `version` in `package.json` with each release (the bundles read
+it at build time) and update [CHANGELOG.md](./CHANGELOG.md).
 
 ## Local sandbox
 

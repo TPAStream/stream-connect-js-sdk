@@ -54,23 +54,55 @@ test('keeps the rest of the fragment, including a hash route', () => {
   }
 });
 
-test('still reads and strips the legacy query parameter', () => {
+/** Capture console.warn calls made while `fn` runs. */
+const captureWarnings = <T>(fn: () => T): { result: T; warnings: string[] } => {
+  const warnings: string[] = [];
+  const original = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.join(' '));
+  };
+  try {
+    return { result: fn(), warnings };
+  } finally {
+    console.warn = original;
+  }
+};
+
+test('ignores, strips and warns about the removed query parameter', () => {
   const { win, replaced } = fakeWindow(
     '/enroll?step=4&accessToken=legacy&forceTPAStreamSdkEnd=1#/home'
   );
 
-  const params = consumeRedirectParams(win);
+  const { result: params, warnings } = captureWarnings(() =>
+    consumeRedirectParams(win)
+  );
 
-  assert.equal(params.accessToken, 'legacy');
+  assert.equal(params.accessToken, null);
   assert.equal(params.shouldForceEnd, true);
   assert.deepEqual(replaced, ['/enroll?step=4#/home']);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0] ?? '', /fragment/);
+  assert.match(warnings[0] ?? '', /#accessToken=/);
 });
 
-test('prefers the fragment and strips both copies', () => {
+test('uses the fragment and strips both copies, ignoring the query', () => {
   const { win, replaced } = fakeWindow('/p?accessToken=old#accessToken=new');
 
-  assert.equal(consumeRedirectParams(win).accessToken, 'new');
+  const { result: params, warnings } = captureWarnings(() =>
+    consumeRedirectParams(win)
+  );
+
+  assert.equal(params.accessToken, 'new');
   assert.deepEqual(replaced, ['/p']);
+  assert.equal(warnings.length, 1);
+});
+
+test('does not warn when the token is only in the fragment', () => {
+  const { win } = fakeWindow('/p#accessToken=t');
+
+  const { warnings } = captureWarnings(() => consumeRedirectParams(win));
+
+  assert.deepEqual(warnings, []);
 });
 
 test('leaves a URL without redirect parameters alone', () => {

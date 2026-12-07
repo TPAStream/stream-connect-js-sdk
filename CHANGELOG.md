@@ -1,8 +1,132 @@
 # Changelog
 
 All notable changes to the `stream-connect-sdk` npm package. The
-companion React Native hook (`stream-connect-sdk-hook`) is on its own
-release line; see [`sdk-hook/docs/README.md`](./sdk-hook/docs/README.md).
+React Native hook (`stream-connect-sdk-hook`) was removed from this
+repository in 0.9.0; see
+[Migrating from 0.8 to 0.9](./docs/migration-0.8-to-0.9.md).
+
+## 0.9.0
+
+Read the [0.8 to 0.9 migration guide](./docs/migration-0.8-to-0.9.md)
+before you upgrade. If your page never put a token in its URL, never
+passed the three removed options, never used the React Native hook and
+never read the request body from an error object, you need no code
+change.
+
+### Breaking changes
+
+* **The connect access token is read only from the URL fragment.** A
+  page that loads with `?accessToken=...` in its query string no longer
+  uses that token. The SDK removes it from the address bar with
+  `history.replaceState` and logs one console warning. Put the token
+  after a `#` instead: `https://your-site.example/enroll#accessToken=...`.
+  A query string reaches your web server's logs and `Referer`
+  headers; a fragment does not. The fragment form has worked since
+  0.8.8.
+* **The init options `realtimeTimeout`, `maxRetries` and
+  `fixCredentials` are removed.** They have done nothing since 0.8.0.
+  An old init object that still passes them keeps working, because the
+  SDK ignores unknown options, but TypeScript will flag them. `isDemo`,
+  `enableInterop` and `enableInteropSinglePage` stay.
+* **The React Native hook is removed** (`stream-connect-sdk-hook`, the
+  `sdk-hook/` package). It could not be built. Embed the web SDK in a
+  WebView and forward callbacks with `postMessage`; see
+  [Quickstart > Mobile](./docs/quickstart.md#mobile-android-ios-react-native).
+  The published 0.6.2 package still installs but gets no updates.
+* **Error objects carry a redacted request config.** The error passed
+  to `handleFormErrors` (and its second argument), and the error passed
+  to `doneGetSDK` when the first request fails, no longer expose the
+  request body or secret headers. `config.data` reads `[redacted]`, so
+  a failed credential submit no longer hands your code the member's
+  username, password or security answers. The headers
+  `X-TPAStream-Token`, `X-Connect-Access-Token`, `X-Tenant-Key` and
+  `X-Set-Connect-Access-Token`, and any header or query parameter whose
+  name contains `auth`, `cookie`, `token`, `secret`, `passw`, `key`,
+  `session`, `credential` or `signature`, read `[redacted]` too. The
+  status, URL, non-secret headers and `response.data` keep their
+  values. If your code reads `config.data` from an error, switch to
+  `response.status` and `response.data.message`.
+* **`_overrideBaseUrl` accepts only `https://` addresses and paths on
+  the host page.** Plain `http://` is accepted only for `localhost`,
+  `127.0.0.1` and `[::1]`. Any other value is ignored with a console
+  warning and the SDK uses the production API. It is an internal option
+  for sandboxes and tests, so most integrations are unaffected.
+* **Carrier help articles and the Terms of Use are rendered from HTML
+  that the TPA Stream server sanitizes.** The server sends the article
+  as `article_html` and the terms as `sanitized_html`. When the field
+  is missing or empty, the widget shows the plain `article` or `text`
+  as text with line breaks kept. The SDK never inserts `html_string`
+  and no longer renders Markdown. This version needs nothing from
+  integrators, and nothing the SDK passes to your callbacks changes.
+  If you show these texts in your own UI, use `article_html` and
+  `sanitized_html`, not `article` as Markdown or `html_string`.
+
+### Security
+
+* Credentials and tokens are redacted from errors and console output.
+  See "Error objects carry a redacted request config" above. A failed
+  request now logs only its message and status to the console, never
+  the error object. Because the redacted error is safe to log,
+  `JSON.stringify(error)` and error reporters such as Sentry no longer
+  capture a member's password or your API tokens.
+* The SDK no longer bundles a client-side HTML sanitizer or a Markdown
+  renderer (DOMPurify and marked), so an advisory against either
+  library no longer forces an SDK security release.
+* The carrier credentials form keeps no copy of typed credentials
+  outside its own state. Before, a member who typed a username and
+  password, opened "View Terms of Use", went back and chose another
+  carrier saw the first carrier's username and password filled in on
+  the second carrier's form. Values typed before opening the terms are
+  still there after closing them. Going back, or choosing any carrier
+  again, shows an empty form.
+
+### Fixes
+
+* `doneStep3`, `doneStep4` and `doneEasyEnroll` no longer fire on every
+  re-render when you set `renderChoosePayer`, `renderPayerForm` or
+  `renderEndWidget` to `false`. `doneStep3` and `doneStep4` fire once
+  each time the member enters the step (`doneStep4` once per chosen
+  carrier), and `doneEasyEnroll` fires exactly once per completed
+  enrollment. Your own picker, form or end screen is no longer
+  remounted while a live validation updates. `doneStep3` fires again
+  while the member stays on the picker only when the data it hands you
+  changes, for example when a validation finishes and the carrier joins
+  `usedPayers`. Arguments are unchanged. Before, `doneEasyEnroll` also
+  fired twice for a Patient Access API popup carrier with
+  `realTimeVerification: false`.
+* The status check for a Patient Access API carrier that opens in a
+  popup now stops when the member closes the popup (after one last
+  server check), after 10 minutes, when the widget unmounts, and
+  before a second submit starts a new check. Before, it asked the
+  server every 5 seconds forever and the button stayed on
+  "connecting". When it stops without an answer the button works again
+  and a short warning explains that the window was closed or the
+  carrier did not answer in time.
+
+### Packaging
+
+* The package has zero runtime dependencies. It never installed
+  anything for consumers beyond its pre-built bundles, and now
+  `package.json` says so. react-hook-form, DOMPurify, marked, axios and
+  zod are all gone from the bundles; React and a few UI libraries are
+  the only third-party code left inside them.
+* TypeScript types ship with the package (`types/public-api.d.ts`,
+  wired through `types` and `exports`, for the main entry and
+  `stream-connect-sdk/headless`).
+* The package declares the MIT licence, includes the `LICENSE` file,
+  and ships the third-party notices (`sdk.js.LICENSE.txt` and
+  `sdk-headless.js.LICENSE.txt`).
+* The bundles are smaller. `sdk.js` is 496,488 bytes (about 143 KB
+  gzipped), down from 595,569 bytes in 0.8.8 (about 178 KB gzipped).
+  `sdk-headless.js` is 468,998 bytes (about 136 KB gzipped), down from
+  568,078 bytes (about 171 KB gzipped).
+* The runtime version string comes from `package.json`, so the bundle
+  header, the console line and the `X-SDK-Version` header always match
+  the package version.
+* CI builds both bundles and loads them in headless Chromium before a
+  change can merge. Releases are intended to be published from
+  continuous integration with npm trusted publishing and provenance; the
+  first such release has not happened yet.
 
 ## 0.8.8
 

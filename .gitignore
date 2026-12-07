@@ -1,7 +1,8 @@
 repomix*
 node_modules
-sdk-hook/sdk.js
-sdk-hook/node_modules
 /sdk.js
 /sdk-headless.js
+/sdk.js.LICENSE.txt
+/sdk-headless.js.LICENSE.txt
+/types/
 static/

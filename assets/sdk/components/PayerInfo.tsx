@@ -1,12 +1,12 @@
-import DOMPurify from 'dompurify';
-import { marked } from 'marked';
 import { useState } from 'react';
 import { QuestionCircleIcon } from '../icons';
+import { chooseServerContent } from '../services/serverContent';
 import type { StreamPayer } from '../types';
 import { ConfirmDialog } from '../ui/Dialog';
 import { IconButton } from '../ui/IconButton';
 import { Group, Stack } from '../ui/Stack';
 import { Text } from '../ui/Title';
+import { ServerContentView } from './ServerSanitizedHtml';
 
 interface PayerInfoProps {
   payer: StreamPayer;
@@ -59,23 +59,13 @@ export const PayerInfo = ({
 
       {includePayerBlogs && payer.blogs && (
         <Stack gap="sm">
-          {payer.blogs.map((blog, idx) => {
-            // Force the sync return so we don't have to handle a
-            // Promise here. marked v15's default is sync, but the
-            // declared return type is `string | Promise<string>`
-            // because async extensions exist. Pinning async:false
-            // closes the type hole.
-            const article = marked.parse(blog.article, { async: false });
-            const clean = DOMPurify.sanitize(article);
-            return (
-              <div
-                key={idx}
-                className="tpa-prose tpa-prose-sm tpa-max-w-none tpa-text-slate-700"
-                // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized
-                dangerouslySetInnerHTML={{ __html: clean }}
-              />
-            );
-          })}
+          {payer.blogs.map((blog, idx) => (
+            <ServerContentView
+              key={blog.id ?? idx}
+              content={chooseServerContent(blog.article_html, blog.article)}
+              className="tpa-prose tpa-prose-sm tpa-max-w-none tpa-text-slate-700"
+            />
+          ))}
         </Stack>
       )}
 

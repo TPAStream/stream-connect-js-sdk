@@ -2,16 +2,23 @@ name: Build
 on: ["push", "pull_request"]
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.60 does not support ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
       # npm run test:unit needs Node's type stripping (22.6 or newer).
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Install modules
-        run: npm install --dd
-      - name: Run eslint
-        run: npm run test:lint
-      - name: Run jest
-        run: npm run test
+        run: npm ci
+      - name: Lint, type check and unit tests
+        run: npm test
+      - name: Build bundles
+        run: npm run build
+      - name: Install Chromium for the smoke test
+        run: npx playwright install --with-deps chromium
+      - name: Smoke test the built bundles
+        env:
+          SMOKE_REQUIRE_BROWSER: "1"
+        run: node --test scripts/smoke/bundle-smoke.test.mjs

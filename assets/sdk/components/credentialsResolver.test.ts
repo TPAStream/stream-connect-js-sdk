@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  type CredentialsFormState,
   type CredentialsRules,
   TENANT_ACK_MESSAGE,
   TERMS_MESSAGE,
+  applyFieldChange,
+  buildCredentialParams,
   consentRules,
-  credentialsResolver,
+  credentialsFormKey,
+  firstFocusableError,
+  initialCredentialValues,
   propertyToRule,
-  validateCredentials
+  renderedFields,
+  validateCredentials,
+  withFieldDefaults,
+  withTermsOverlay
 } from './credentialsResolver.ts';
 
 // Run with `npm run test:unit` (node --test). Node strips the types.
@@ -152,16 +160,314 @@ test('numeric fields: blank required fails, blank optional is omitted', () => {
   assert.deepEqual(ok.values, { req: 42, opt: undefined });
 });
 
-test('the resolver returns react-hook-form shapes', async () => {
-  const resolver = credentialsResolver(rules);
-  const options = {
-    fields: {},
-    shouldUseNativeValidation: false
-  } as unknown as Parameters<typeof resolver>[2];
-  const good = await resolver(valid, undefined, options);
-  assert.deepEqual(good.errors, {});
-  assert.deepEqual(good.values, valid);
-  const bad = await resolver({ ...valid, username: '' }, undefined, options);
-  assert.deepEqual(bad.values, {});
-  assert.equal(bad.errors.username?.message, 'Required');
+// Form state: what the react-hook-form setup did before it was removed.
+
+test('starting values: the known username and two clear consent boxes', () => {
+  assert.deepEqual(initialCredentialValues('suggested'), {
+    username: 'suggested',
+    termsAndServices: false,
+    tenantAcknowledgement: false
+  });
+  assert.deepEqual(initialCredentialValues(''), {
+    username: '',
+    termsAndServices: false,
+    tenantAcknowledgement: false
+  });
+});
+
+// The Terms of Use round trip. Up to 0.8.8 "View Terms of Use" copied
+// the form's values, password included, into the SDK's state, and the
+// next form mounted started from that copy, even another carrier's.
+// The SDK now keeps no copy: the form stays mounted (same key) under
+// the dialog, and another carrier gets a new key, so a fresh form.
+
+// A plain username and password carrier.
+const carrierFields = [
+  { key: 'username', type: 'text' },
+  { key: 'password', type: 'password' }
+];
+const carrierRules = (fields: typeof carrierFields): CredentialsRules => ({
+  ...Object.fromEntries(
+    fields.map((f) => [
+      f.key,
+      propertyToRule(
+        { type: 'string', format: f.type === 'password' ? 'password' : '' },
+        true
+      )
+    ])
+  ),
+  ...consentRules
+});
+
+// The parts of the SDK's state these tests look at.
+interface SdkStateSlice {
+  termsOfUse: boolean;
+  step: number;
+  streamPayer: { id: number } | null;
+  policyHolderId: number | null;
+}
+
+const typeCredentials = (payerId: number) => {
+  const rules = carrierRules(carrierFields);
+  let form: CredentialsFormState = {
+    values: withFieldDefaults(
+      initialCredentialValues(''),
+      renderedFields(carrierFields)
+    ),
+    errors: {},
+    submitted: false
+  };
+  form = applyFieldChange(form, 'username', `member-${payerId}`, rules);
+  form = applyFieldChange(form, 'password', `secret-${payerId}`, rules);
+  form = applyFieldChange(form, 'termsAndServices', true, rules);
+  return form;
+};
+
+test('terms round trip on one carrier keeps the same form and its values', () => {
+  const sdk: SdkStateSlice = {
+    termsOfUse: false,
+    step: 4,
+    streamPayer: { id: 7 },
+    policyHolderId: null
+  };
+  const keyBefore = credentialsFormKey(7, sdk.policyHolderId);
+  const typed = typeCredentials(7);
+
+  const opened = withTermsOverlay(sdk, true);
+  assert.equal(opened.termsOfUse, true);
+  const closed = withTermsOverlay(opened, 'toggle');
+  assert.equal(closed.termsOfUse, false);
+
+  // Only termsOfUse changed: the form's key is the same, so React keeps
+  // the mounted form, and with it the values typed before the dialog.
+  assert.deepEqual(closed, sdk);
+  assert.equal(credentialsFormKey(7, closed.policyHolderId), keyBefore);
+  assert.equal(typed.values.username, 'member-7');
+  assert.equal(typed.values.password, 'secret-7');
+  assert.equal(typed.values.termsAndServices, true);
+});
+
+test('another carrier after viewing terms starts with an empty form', () => {
+  const sdk: SdkStateSlice = {
+    termsOfUse: false,
+    step: 4,
+    streamPayer: { id: 7 },
+    policyHolderId: null
+  };
+  typeCredentials(7);
+  const afterTerms = withTermsOverlay(withTermsOverlay(sdk, true), false);
+  // Back to the picker, then another carrier.
+  const picked: SdkStateSlice = {
+    ...afterTerms,
+    step: 4,
+    streamPayer: { id: 9 }
+  };
+
+  assert.notEqual(
+    credentialsFormKey(9, picked.policyHolderId),
+    credentialsFormKey(7, sdk.policyHolderId)
+  );
+  // A new key mounts a new form, which starts from these values only.
+  const fresh = withFieldDefaults(
+    initialCredentialValues(''),
+    renderedFields(carrierFields)
+  );
+  assert.deepEqual(fresh, {
+    username: '',
+    password: '',
+    termsAndServices: false,
+    tenantAcknowledgement: false
+  });
+  // The same carrier for another policy holder is a new form too.
+  assert.notEqual(credentialsFormKey(7, 1), credentialsFormKey(7, null));
+  assert.notEqual(credentialsFormKey(7, 1), credentialsFormKey(7, 2));
+});
+
+test('nothing typed is stored in the SDK state, before or after submit', () => {
+  const sdk: SdkStateSlice & Record<string, unknown> = {
+    termsOfUse: false,
+    step: 4,
+    streamPayer: { id: 7 },
+    policyHolderId: null
+  };
+  const typed = typeCredentials(7);
+  // The terms dialog, opened and closed twice, as the member might.
+  let state = sdk;
+  for (const open of [true, false, 'toggle', 'toggle'] as const) {
+    state = withTermsOverlay(state, open);
+  }
+  // The submit hands the params to validateCreds and nowhere else.
+  const params = buildCredentialParams(
+    validateCredentials(
+      { ...typed.values, tenantAcknowledgement: true },
+      carrierRules(carrierFields)
+    ).values,
+    7
+  );
+  assert.equal(params.password, 'secret-7');
+  // A successful submit returns to the picker (SDK.tsx validateCreds).
+  const afterSubmit = {
+    ...state,
+    termsOfUse: false,
+    policyHolderId: null,
+    streamPayer: null,
+    step: 3
+  };
+
+  for (const s of [state, afterSubmit]) {
+    const stored = JSON.stringify(s);
+    assert.ok(!stored.includes('secret-7'), 'password stored in SDK state');
+    assert.ok(!stored.includes('member-7'), 'username stored in SDK state');
+    assert.ok(!('formData' in s), 'the SDK state has a formData copy');
+  }
+});
+
+test('rendered fields: screen order, no showPassword, consent last', () => {
+  assert.deepEqual(
+    renderedFields([
+      { key: 'username', type: 'text' },
+      { key: 'showPassword', type: 'checkbox' },
+      { key: 'password', type: 'password' },
+      { key: 'plan', type: 'select' },
+      { key: 'date_of_birth', type: 'date' },
+      { key: 'is_primary', type: 'checkbox' }
+    ]),
+    [
+      ['username', 'input'],
+      ['password', 'input'],
+      ['plan', 'input'],
+      ['date_of_birth', 'input'],
+      ['is_primary', 'checkbox'],
+      ['termsAndServices', 'checkbox'],
+      ['tenantAcknowledgement', 'checkbox']
+    ]
+  );
+});
+
+test('a rendered input with no value holds "", a checkbox undefined', () => {
+  const start = { username: 'u', termsAndServices: false, kept: null };
+  const filled = withFieldDefaults(start, [
+    ['username', 'input'],
+    ['password', 'input'],
+    ['kept', 'input'],
+    ['is_primary', 'checkbox'],
+    ['termsAndServices', 'checkbox']
+  ]);
+  assert.deepEqual(filled, {
+    username: 'u',
+    termsAndServices: false,
+    kept: null,
+    password: '',
+    is_primary: undefined
+  });
+  assert.equal('is_primary' in filled, true);
+  assert.deepEqual(start, {
+    username: 'u',
+    termsAndServices: false,
+    kept: null
+  });
+  assert.equal(withFieldDefaults(filled, [['password', 'input']]), filled);
+});
+
+const fresh = (values: Record<string, unknown> = valid) => ({
+  values,
+  errors: {},
+  submitted: false
+});
+
+test('before the first submit, a change is stored but not checked', () => {
+  const next = applyFieldChange(fresh(), 'username', '', rules);
+  assert.equal(next.values.username, '');
+  assert.deepEqual(next.errors, {});
+});
+
+test('after a submit, a change rechecks only the changed field', () => {
+  const submitted = {
+    values: { ...valid, username: '', password: '' },
+    errors: {
+      username: { type: 'too_small', message: 'Required' },
+      password: { type: 'too_small', message: 'Required' }
+    },
+    submitted: true
+  };
+  // Filling one field clears its error and leaves the other.
+  const a = applyFieldChange(submitted, 'username', 'member', rules);
+  assert.deepEqual(Object.keys(a.errors), ['password']);
+  // Emptying a valid field shows its error at once.
+  const b = applyFieldChange(a, 'date_of_birth', '', rules);
+  assert.equal(b.errors.date_of_birth?.message, 'Required');
+  // Unticking a consent box shows its message; ticking clears it.
+  const c = applyFieldChange(b, 'termsAndServices', false, rules);
+  assert.equal(c.errors.termsAndServices?.message, TERMS_MESSAGE);
+  const d = applyFieldChange(c, 'termsAndServices', true, rules);
+  assert.equal(d.errors.termsAndServices, undefined);
+  assert.equal(d.submitted, true);
+});
+
+test('focus goes to the first erroring field that can take focus', () => {
+  const errors = {
+    termsAndServices: { type: 'invalid_literal', message: TERMS_MESSAGE },
+    password: { type: 'too_small', message: 'Required' },
+    plan: { type: 'too_small', message: 'Required' }
+  };
+  const order = ['username', 'password', 'plan', 'termsAndServices'];
+  const inputs = new Set(['username', 'password', 'plan']);
+  assert.equal(
+    firstFocusableError(order, errors, (k) => inputs.has(k)),
+    'password'
+  );
+  // Only checkbox errors: nothing is focused.
+  assert.equal(
+    firstFocusableError(
+      order,
+      { termsAndServices: errors.termsAndServices },
+      (k) => inputs.has(k)
+    ),
+    undefined
+  );
+});
+
+test('the submitted params keep their shape and precedence', () => {
+  const params = buildCredentialParams(
+    { ...valid, payer_id: 'from-schema', accept: 'from-schema' },
+    17,
+    { customer_field: 'x', username: 'from-customer', payer_id: 'nope' }
+  );
+  assert.deepEqual(params, {
+    customer_field: 'x',
+    username: 'member',
+    payer_id: 17,
+    password: 'secret',
+    date_of_birth: '1980-02-03',
+    plan: 'PPO',
+    member_id: '',
+    termsAndServices: true,
+    tenantAcknowledgement: true,
+    accept: true,
+    tenants_accept: [true]
+  });
+  assert.deepEqual(Object.keys(params), [
+    'customer_field',
+    'username',
+    'payer_id',
+    'password',
+    'date_of_birth',
+    'plan',
+    'member_id',
+    'termsAndServices',
+    'tenantAcknowledgement',
+    'accept',
+    'tenants_accept'
+  ]);
+  // A carrier with no username or password field still pins both keys.
+  const noLogin = buildCredentialParams({ member_id: 'A1' }, 3);
+  assert.deepEqual(Object.keys(noLogin), [
+    'member_id',
+    'username',
+    'password',
+    'payer_id',
+    'accept',
+    'tenants_accept'
+  ]);
+  assert.equal(noLogin.username, undefined);
 });

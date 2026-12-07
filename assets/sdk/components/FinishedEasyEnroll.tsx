@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type {
   StreamEmployer,
   StreamPayer,
@@ -31,39 +31,19 @@ export const FinishedEasyEnroll = (props: FinishedEasyEnrollProps) => {
     tenant,
     returnToPage,
     endingMessage,
-    pending,
     payer,
     employer
   } = props;
 
+  // The ref keeps React StrictMode's double effect run from firing the
+  // callback twice for one end screen.
+  const announced = useRef(false);
   useEffect(() => {
+    if (announced.current) return;
+    announced.current = true;
     props.doneEasyEnroll?.(props);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  if (pending) {
-    return (
-      <Card>
-        <Stack gap="md">
-          <Title order={2}>Pending</Title>
-          {endingMessage && <Text>{endingMessage}</Text>}
-          <Text color="muted">
-            Once we finish validation, your claims will automatically be
-            submitted to {tenant.name} shortly after they appear on the carrier
-            website.
-          </Text>
-          <Text color="muted" size="sm">
-            Depending on your carrier, not all dependent claims may be submitted
-            in all cases. To ensure claims are submitted for all individuals
-            covered under a plan, you must add their accounts as well.
-          </Text>
-          <Button onClick={returnToPage} fullWidth>
-            Add additional logins
-          </Button>
-        </Stack>
-      </Card>
-    );
-  }
 
   if (credentialsValid) {
     return (

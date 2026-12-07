@@ -5,7 +5,9 @@ import {
   type SdkHttpConfigureArgs,
   SdkHttpError,
   buildURL,
-  createSdkHttpClient
+  createSdkHttpClient,
+  isAllowedBaseUrl,
+  redactHeaders
 } from './http.ts';
 
 // Run with `npm run test:unit` (node --test). Node strips the types.
@@ -203,6 +205,47 @@ test('uses the production base URL unless _overrideBaseUrl is set', async () => 
   assert.equal(other.calls[0]?.url, 'http://localhost:4000/sdk-api/payer/1/2');
 });
 
+test('accepts https, loopback http and page-relative base URLs', () => {
+  for (const url of [
+    'https://api.example/sdk-api',
+    'https://stevedev.tpastream.com/sdk-api',
+    'http://localhost:4000/sdk-api',
+    'http://127.0.0.1:5000/sdk-api',
+    'http://[::1]:5000/sdk-api',
+    '/sdk-api',
+    'sdk-api'
+  ]) {
+    assert.equal(isAllowedBaseUrl(url), true, url);
+  }
+});
+
+test('refuses plain http off loopback, other schemes and host-changing paths', () => {
+  for (const url of [
+    'http://api.example/sdk-api',
+    'http://localhost.evil.example/sdk-api',
+    'http://10.0.0.5/sdk-api',
+    '//api.example/sdk-api',
+    '/\\api.example/sdk-api',
+    ' http://api.example/sdk-api',
+    'ftp://api.example/sdk-api',
+    'javascript:alert(1)',
+    'data:text/plain,x',
+    'https://'
+  ]) {
+    assert.equal(isAllowedBaseUrl(url), false, url);
+  }
+});
+
+test('an insecure _overrideBaseUrl is ignored with a warning, and production is used', async () => {
+  const { client, calls } = makeClient([json(200, {})], {
+    _overrideBaseUrl: 'http://api.example/sdk-api'
+  });
+  assert.equal(warnings.length, 1);
+  assert.match(String(warnings[0]?.[0]), /ignoring _overrideBaseUrl/);
+  await client.get('x');
+  assert.equal(calls[0]?.url, 'https://app.tpastream.com/sdk-api/x');
+});
+
 test('encodes params byte-for-byte like axios 1.20 and drops null and undefined', async () => {
   // Expected strings captured from axios 1.20.0's buildURL.
   assert.equal(
@@ -331,12 +374,143 @@ test('a non-2xx status rejects with the axios-compatible error fields', async ()
   // axios kept the method lower-case on config; the wire has it upper-case.
   assert.equal(err.config.method, 'post');
   assert.equal(err.config.url, 'policy_holder_sdk/policy_holder');
-  assert.equal(err.config.data, '{}');
+  assert.equal(err.config.data, '[redacted]');
   assert.deepEqual(err.request, {
     method: 'POST',
     url: 'https://api.example/sdk-api/policy_holder_sdk/policy_holder'
   });
   assert.equal(JSON.parse(JSON.stringify(err)).code, 'ERR_BAD_REQUEST');
+});
+
+// --- 5a. Errors never carry credentials or tokens -----------------------
+
+const SECRETS = [
+  'api-tok',
+  'cat-1',
+  'TKEY',
+  'carrier-user',
+  'hunter2',
+  'blue',
+  'cat-next'
+];
+
+const assertNoSecrets = (value: unknown, label: string) => {
+  const text = JSON.stringify(value);
+  for (const secret of SECRETS) {
+    assert.equal(text.includes(secret), false, `${label} leaks ${secret}`);
+  }
+};
+
+test('a failed credential submit exposes no body, token or tenant key', async () => {
+  const { client } = makeClient([
+    json(
+      422,
+      { message: 'Invalid credentials' },
+      { 'X-Set-Connect-Access-Token': 'cat-next' }
+    )
+  ]);
+  const err = await client
+    .post('policy_holder_sdk/policy_holder', {
+      username: 'carrier-user',
+      password: 'hunter2',
+      security_answer: 'blue'
+    })
+    .catch((e) => e);
+  assert.ok(err instanceof SdkHttpError);
+
+  // The shape integrators read is unchanged.
+  assert.equal(err.config.method, 'post');
+  assert.equal(err.config.url, 'policy_holder_sdk/policy_holder');
+  assert.equal(err.config.baseURL, 'https://api.example/sdk-api');
+  assert.equal(err.config.data, '[redacted]');
+  assert.equal(err.config.headers['X-SDK-Version'], '0.8.7');
+  assert.equal(err.config.headers['X-Tenant-Label'], 'VEND');
+  assert.equal(err.config.headers['Content-Type'], 'application/json');
+  for (const name of [
+    'X-TPAStream-Token',
+    'X-Connect-Access-Token',
+    'X-Tenant-Key'
+  ]) {
+    assert.equal(err.config.headers[name], '[redacted]', name);
+  }
+  assert.equal(err.status, 422);
+  assert.deepEqual(err.response?.data, { message: 'Invalid credentials' });
+  assert.equal(err.response?.config, err.config);
+  assert.equal(
+    err.response?.headers['x-set-connect-access-token'],
+    '[redacted]'
+  );
+
+  // Nothing an integrator or error reporter can reach holds a secret:
+  // the error as JSON, its own properties, and the handleFormErrors
+  // context object.
+  assertNoSecrets(err, 'toJSON');
+  assertNoSecrets({ ...err }, 'own properties');
+  assertNoSecrets(
+    { response: err.response, request: err.request, config: err.config },
+    'handleFormErrors context'
+  );
+  assert.ok(!String(err.stack).includes('hunter2'));
+});
+
+test('a network failure exposes no body or token either', async () => {
+  const { client } = makeClient([new TypeError('Failed to fetch')]);
+  const err = await client
+    .put('validate-credentials/1/t', { code: 'hunter2' })
+    .catch((e) => e);
+  assert.equal(err.code, 'ERR_NETWORK');
+  assert.equal(err.config.data, '[redacted]');
+  assertNoSecrets({ ...err }, 'own properties');
+});
+
+test('a GET error has no data key and keeps its non-secret params', async () => {
+  const { client } = makeClient([json(404, {})]);
+  const err = await client
+    .get('payer/1/2', { params: { email: 'm@example.com', api_key: 'TKEY' } })
+    .catch((e) => e);
+  assert.equal('data' in err.config, false);
+  assert.deepEqual(err.config.params, {
+    email: 'm@example.com',
+    api_key: '[redacted]'
+  });
+  assert.equal(
+    err.request.url,
+    'https://api.example/sdk-api/payer/1/2?email=m%40example.com&api_key=%5Bredacted%5D'
+  );
+});
+
+test('redactHeaders hides authorization, cookie, token, secret, password and key headers', () => {
+  assert.deepEqual(
+    redactHeaders({
+      Authorization: 'Bearer x',
+      Cookie: 'a=b',
+      'X-Api-Key': 'k',
+      'X-Client-Secret': 's',
+      'X-Password': 'p',
+      'X-TPAStream-Token': 't',
+      Accept: 'application/json',
+      'X-SDK-State-Id': 'state-1',
+      'X-SDK-Page-Path': '/p'
+    }),
+    {
+      Authorization: '[redacted]',
+      Cookie: '[redacted]',
+      'X-Api-Key': '[redacted]',
+      'X-Client-Secret': '[redacted]',
+      'X-Password': '[redacted]',
+      'X-TPAStream-Token': '[redacted]',
+      Accept: 'application/json',
+      'X-SDK-State-Id': 'state-1',
+      'X-SDK-Page-Path': '/p'
+    }
+  );
+});
+
+test('a successful response exposes a redacted config too', async () => {
+  const { client } = makeClient([json(200, {})]);
+  const res = await client.post('x', { password: 'hunter2' });
+  assert.equal(res.config.data, '[redacted]');
+  assert.equal(res.config.headers['X-Connect-Access-Token'], '[redacted]');
 });
 
 test('2xx statuses other than 200 resolve', async () => {

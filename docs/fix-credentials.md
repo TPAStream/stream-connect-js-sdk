@@ -22,11 +22,10 @@ StreamConnect({
   [Connect Access Token](./connect-access-token.md) for how it's
   minted and rotated.
 
-> **Deprecated:** a `fixCredentials: true` init option used to opt
-> into this view. It is no longer needed in 0.8 and is ignored
-> (passing it logs a one-time console deprecation warning); behavior
-> is now driven entirely by `connectAccessToken` presence, which was
-> already a hard requirement.
+> **Removed in 0.9.0:** a `fixCredentials: true` init option used to
+> opt into this view. It was ignored in 0.8 and is gone in 0.9.0
+> (passing it is harmless and ignored); behavior is driven entirely by
+> `connectAccessToken` presence, which was always a hard requirement.
 
 ## What the user sees
 

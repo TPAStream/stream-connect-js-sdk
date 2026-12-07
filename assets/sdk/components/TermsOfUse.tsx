@@ -1,12 +1,14 @@
-import DOMPurify from 'dompurify';
 import { useEffect } from 'react';
 import { SpinnerIcon } from '../icons';
+import type { ServerContent } from '../services/serverContent';
 import { Dialog } from '../ui/Dialog';
+import { ServerContentView } from './ServerSanitizedHtml';
 
 interface TermsOfUseProps {
   /** Controls visibility. When false, the Dialog is unmounted. */
   open: boolean;
-  termsHtmlString: string;
+  /** Null until the terms have been fetched. */
+  terms: ServerContent | null;
   onClose: () => void;
   doneTermsOfService?: () => void;
 }
@@ -20,7 +22,7 @@ interface TermsOfUseProps {
  */
 export const TermsOfUse = ({
   open,
-  termsHtmlString,
+  terms,
   onClose,
   doneTermsOfService
 }: TermsOfUseProps) => {
@@ -33,21 +35,19 @@ export const TermsOfUse = ({
   // tenant setting changes it: a tenant's custom legal language lives
   // in `tenant.terms_of_use`, which the credentials form renders as
   // its own block (see EnterCredentials `tenantTerms`), never here.
-  // We still sanitize at render time as defense in depth, since the
-  // result is injected into the host page.
-  const safeHtml = DOMPurify.sanitize(termsHtmlString || '');
+  // The server sanitizes the HTML (`sanitized_html`); without that
+  // field the plain-text version is shown instead.
 
-  // When the overlay opens before the terms HTML has finished
-  // fetching (the SDK opens the Dialog immediately to keep the
-  // credentials form mounted behind it), render a centered spinner
-  // until the HTML lands. Avoids a one-frame empty-modal flash.
+  // When the overlay opens before the terms have finished fetching
+  // (the SDK opens the Dialog immediately to keep the credentials form
+  // mounted behind it), render a centered spinner until they land.
+  // Avoids a one-frame empty-modal flash.
   return (
     <Dialog open={open} onClose={onClose} title="Terms of Use">
-      {safeHtml ? (
-        <div
+      {terms ? (
+        <ServerContentView
+          content={terms}
           className="tpa-prose tpa-prose-sm tpa-max-w-none tpa-text-slate-700 tpa-max-h-[60vh] tpa-overflow-y-auto"
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized above
-          dangerouslySetInnerHTML={{ __html: safeHtml }}
         />
       ) : (
         <div className="tpa-flex tpa-items-center tpa-justify-center tpa-py-12">
