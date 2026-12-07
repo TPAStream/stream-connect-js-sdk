@@ -54,9 +54,10 @@ export const InteroperabilityPayerForm = (
   );
   const [connecting, setConnecting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  // Shown when the popup poll stops without an answer from the carrier
-  // (popup closed, or the time cap passed). Not an error from the
-  // carrier, so it gets its own softer alert.
+  // Shown when the popup reads as closed before an answer (the check
+  // keeps running, so a late SUCCESS still connects), or when the poll
+  // stops at its time cap. Not an error from the carrier, so it gets
+  // its own softer alert.
   const [notice, setNotice] = useState<string | null>(null);
   const stopPollRef = useRef<(() => void) | null>(null);
 
@@ -78,12 +79,11 @@ export const InteroperabilityPayerForm = (
 
   const handlePollOutcome = (outcome: InteropPollOutcome) => {
     stopPollRef.current = null;
-    if (outcome.kind === 'closed' || outcome.kind === 'timeout') {
+    setNotice(null);
+    if (outcome.kind === 'timeout') {
       setConnecting(false);
       setNotice(
-        outcome.kind === 'closed'
-          ? `The ${streamPayer.name} sign-in window was closed before the connection finished. Please try again.`
-          : `We did not hear back from ${streamPayer.name} in time. Please try again.`
+        `We did not hear back from ${streamPayer.name} in time. Please try again.`
       );
       return;
     }
@@ -213,11 +213,19 @@ export const InteroperabilityPayerForm = (
           // standard OAuth flows.
           popup.opener = null;
           if (!mounted.current) return;
-          // Polls until the server answers, the member closes the
-          // popup, or INTEROP_POLL_MAX_MS passes.
+          // Polls until the server answers, INTEROP_POLL_MAX_MS passes,
+          // the form unmounts or the member presses the button again. A
+          // popup that reads as closed gives the button back but does
+          // not stop the check (see onClosed in interopPoll.ts).
           stopPollRef.current = startInteropPoll({
             check: () => getInteropState({ email }),
             isClosed: () => popup.closed,
+            onClosed: () => {
+              setConnecting(false);
+              setNotice(
+                `The ${streamPayer.name} sign-in window seems to be closed. If you closed it before you finished signing in, please try again.`
+              );
+            },
             onDone: handlePollOutcome
           });
         } else {

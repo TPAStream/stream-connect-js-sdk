@@ -6,7 +6,7 @@
 
 ### 0.9.0
 
-Security and packaging release with a few breaking removals. The connect access token is read only from the URL fragment (`#accessToken=...`); a `?accessToken=` query value is ignored and stripped. The init options `realtimeTimeout`, `maxRetries` and `fixCredentials` and the React Native hook are removed. Errors passed to callbacks carry a redacted request config, so a failed credential submit no longer exposes the member's password or your tokens. Carrier help articles and the Terms of Use are shown from HTML the TPA Stream server sanitizes, so the SDK no longer bundles DOMPurify or a Markdown renderer. The package has zero runtime dependencies, ships TypeScript types, and `sdk.js` is about 100 KB smaller. Headless `doneStep3`, `doneStep4` and `doneEasyEnroll` now fire once per step. Read the [0.8 to 0.9 migration guide](docs/migration-0.8-to-0.9.md).
+Security and packaging release with a few breaking removals. A page written for 0.8.8 keeps working without a code change. The `?accessToken=` query form of the connect access token is deprecated: it still works in 0.9.0, as in 0.8.8, logs one console warning, and will be removed in a later version; use the URL fragment (`#accessToken=...`). The init options `realtimeTimeout`, `maxRetries` and `fixCredentials` and the React Native hook are removed. Errors passed to callbacks carry a redacted request config, so a failed credential submit no longer exposes the member's password or your tokens. Carrier help articles and the Terms of Use are shown from HTML the TPA Stream server sanitizes, so the SDK no longer bundles DOMPurify or a Markdown renderer. The package has zero runtime dependencies, ships TypeScript types, and `sdk.js` is about 100 KB smaller. Headless `doneStep3`, `doneStep4` and `doneEasyEnroll` now fire once per step. Read the [0.8 to 0.9 migration guide](docs/migration-0.8-to-0.9.md).
 
 ### 0.8.8
 
@@ -57,17 +57,23 @@ Latest highlights below. The full per-version changelog lives in
 
 ### 0.9.0 highlights
 
+Deprecated (still works in 0.9.0; will be removed in a later version):
+
+* The `?accessToken=` query form of the connect access token. It is
+  used as in 0.8.8, stripped from the address bar, and reported with
+  one console warning. Use the URL fragment (`#accessToken=...`); when
+  both are present, the fragment wins.
+
 Breaking changes (see the [migration guide](./docs/migration-0.8-to-0.9.md)):
 
-* The connect access token is read only from the URL fragment
-  (`#accessToken=...`). A `?accessToken=` query value is ignored,
-  stripped from the address bar, and reported with one console warning.
 * The init options `realtimeTimeout`, `maxRetries` and `fixCredentials`
   are removed. They did nothing. Passing them does not throw.
 * The React Native hook (`stream-connect-sdk-hook`) is removed. Embed
   the web SDK in a WebView.
 * Errors passed to `handleFormErrors` and `doneGetSDK` carry a redacted
-  request config: bodies and secret headers read `[redacted]`.
+  request config: body values and secret headers read `[redacted]`.
+  A JSON body keeps its field names, so `JSON.parse(config.data)` still
+  works.
 * `_overrideBaseUrl` accepts only `https://` (plain `http://` only for
   `localhost`).
 * Carrier help articles and the Terms of Use are rendered from HTML the
@@ -85,16 +91,17 @@ Fixes:
 
 * Headless `doneStep3` and `doneStep4` fire once per step entry, and
   `doneEasyEnroll` fires exactly once per enrollment.
-* The popup check for redirect carriers stops when the popup closes,
-  after 10 minutes, or on unmount.
+* The popup check for redirect carriers stops after two hours, on
+  unmount, or when the member tries again. A popup that reads as closed
+  gives the button back without stopping the check.
 
 Packaging:
 
 * Zero runtime dependencies (react-hook-form, DOMPurify, marked, axios
   and zod are gone), TypeScript types, the MIT licence and third-party
   notices are included.
-* `sdk.js` is 496,488 bytes, down from 595,569 in 0.8.8.
-  `sdk-headless.js` is 468,998 bytes, down from 568,078.
+* `sdk.js` is 496,689 bytes, down from 595,569 in 0.8.8.
+  `sdk-headless.js` is 469,198 bytes, down from 568,078.
 * Releases are intended to be published from continuous integration
   with provenance.
 

@@ -131,11 +131,33 @@ const redactParams = (params: SdkHttpParams): SdkHttpParams => {
 };
 
 /**
+ * The stand-in for a request body. A JSON object body keeps its field
+ * names with every value replaced by `[redacted]`, so integrator code
+ * written for 0.8.x that runs `JSON.parse(config.data)` still gets an
+ * object instead of throwing. Any other body is `[redacted]`.
+ */
+export const redactBody = (data: unknown): string => {
+  if (typeof data === 'string') {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      return REDACTED;
+    }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const fields = Object.keys(parsed).map((name) => [name, REDACTED]);
+      return JSON.stringify(Object.fromEntries(fields));
+    }
+  }
+  return REDACTED;
+};
+
+/**
  * A copy of a request config that is safe to hand to integrator code
- * or a log: the body becomes `[redacted]` (it carries carrier
- * usernames, passwords, security answers and member details) and so
- * does every secret header and query parameter. Method, URL, base URL
- * and the other headers are kept.
+ * or a log: every value in the body becomes `[redacted]` (it carries
+ * carrier usernames, passwords, security answers and member details;
+ * see `redactBody`) and so does every secret header and query
+ * parameter. Method, URL, base URL and the other headers are kept.
  */
 export const redactConfig = (
   config: SdkHttpRequestConfig
@@ -145,7 +167,7 @@ export const redactConfig = (
     ...rest,
     ...(params && { params: redactParams(params) }),
     headers: redactHeaders(config.headers),
-    ...(data !== undefined && { data: REDACTED })
+    ...(data !== undefined && { data: redactBody(data) })
   };
 };
 

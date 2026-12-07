@@ -7,6 +7,7 @@ import {
   buildURL,
   createSdkHttpClient,
   isAllowedBaseUrl,
+  redactBody,
   redactHeaders
 } from './http.ts';
 
@@ -374,7 +375,7 @@ test('a non-2xx status rejects with the axios-compatible error fields', async ()
   // axios kept the method lower-case on config; the wire has it upper-case.
   assert.equal(err.config.method, 'post');
   assert.equal(err.config.url, 'policy_holder_sdk/policy_holder');
-  assert.equal(err.config.data, '[redacted]');
+  assert.equal(err.config.data, '{}');
   assert.deepEqual(err.request, {
     method: 'POST',
     url: 'https://api.example/sdk-api/policy_holder_sdk/policy_holder'
@@ -422,7 +423,13 @@ test('a failed credential submit exposes no body, token or tenant key', async ()
   assert.equal(err.config.method, 'post');
   assert.equal(err.config.url, 'policy_holder_sdk/policy_holder');
   assert.equal(err.config.baseURL, 'https://api.example/sdk-api');
-  assert.equal(err.config.data, '[redacted]');
+  // Still JSON, as in 0.8.x, so JSON.parse(config.data) does not throw;
+  // only the values are gone.
+  assert.deepEqual(JSON.parse(String(err.config.data)), {
+    username: '[redacted]',
+    password: '[redacted]',
+    security_answer: '[redacted]'
+  });
   assert.equal(err.config.headers['X-SDK-Version'], '0.8.7');
   assert.equal(err.config.headers['X-Tenant-Label'], 'VEND');
   assert.equal(err.config.headers['Content-Type'], 'application/json');
@@ -459,7 +466,7 @@ test('a network failure exposes no body or token either', async () => {
     .put('validate-credentials/1/t', { code: 'hunter2' })
     .catch((e) => e);
   assert.equal(err.code, 'ERR_NETWORK');
-  assert.equal(err.config.data, '[redacted]');
+  assert.equal(err.config.data, '{"code":"[redacted]"}');
   assertNoSecrets({ ...err }, 'own properties');
 });
 
@@ -509,8 +516,19 @@ test('redactHeaders hides authorization, cookie, token, secret, password and key
 test('a successful response exposes a redacted config too', async () => {
   const { client } = makeClient([json(200, {})]);
   const res = await client.post('x', { password: 'hunter2' });
-  assert.equal(res.config.data, '[redacted]');
+  assert.equal(res.config.data, '{"password":"[redacted]"}');
   assert.equal(res.config.headers['X-Connect-Access-Token'], '[redacted]');
+});
+
+test('redactBody keeps JSON object field names and drops every value', () => {
+  assert.equal(
+    redactBody(JSON.stringify({ username: 'u', nested: { password: 'p' } })),
+    '{"username":"[redacted]","nested":"[redacted]"}'
+  );
+  for (const body of ['hunter2', '["hunter2"]', '"hunter2"', 'null', '']) {
+    assert.equal(redactBody(body), '[redacted]', body);
+  }
+  assert.equal(redactBody(new URLSearchParams('password=p')), '[redacted]');
 });
 
 test('2xx statuses other than 200 resolve', async () => {

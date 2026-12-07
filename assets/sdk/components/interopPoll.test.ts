@@ -24,6 +24,7 @@ const harness = (opts: {
   const timers = new Map<number, { at: number; fn: () => void }>();
   const outcomes: InteropPollOutcome[] = [];
   let checks = 0;
+  let closedCalls = 0;
   const replies = [...opts.replies];
 
   const stop = startInteropPoll({
@@ -37,6 +38,9 @@ const harness = (opts: {
     isClosed: () =>
       opts.closedAfterMs !== undefined && clock >= opts.closedAfterMs,
     onDone: (outcome) => outcomes.push(outcome),
+    onClosed: () => {
+      closedCalls += 1;
+    },
     now: () => clock,
     setTimer: (fn, ms) => {
       const id = nextId++;
@@ -70,6 +74,9 @@ const harness = (opts: {
     get checks() {
       return checks;
     },
+    get closedCalls() {
+      return closedCalls;
+    },
     get pendingTimers() {
       return timers.size;
     }
@@ -99,34 +106,64 @@ test('reports a SUCCESS and stops', async () => {
   assert.equal(h.pendingTimers, 0);
 });
 
-test('a closed popup gets one final check, then stops as closed', async () => {
+test('a popup that reads as closed is reported once and the poll keeps going', async () => {
   const h = harness({ replies: [inProgress], closedAfterMs: 7000 });
   await h.advance(INTEROP_POLL_INTERVAL_MS * 10);
-  // 5s: open, IN_PROGRESS. 10s: closed, final check IN_PROGRESS.
-  assert.equal(h.checks, 2);
-  assert.deepEqual(h.outcomes, [{ kind: 'closed' }]);
+  // 5s: open, IN_PROGRESS. From 10s: closed, still IN_PROGRESS.
+  assert.equal(h.checks, 10);
+  assert.equal(h.closedCalls, 1);
+  assert.deepEqual(h.outcomes, []);
+  assert.equal(h.pendingTimers, 1);
+  h.stop();
+});
+
+test('a SUCCESS after the popup reads as closed still connects', async () => {
+  // A carrier page with a Cross-Origin-Opener-Policy header makes the
+  // popup read as closed while the member is still signing in.
+  const h = harness({
+    replies: [
+      inProgress,
+      inProgress,
+      inProgress,
+      { status: 'SUCCESS', ph_id: 5 }
+    ],
+    closedAfterMs: 1000
+  });
+  await h.advance(INTEROP_POLL_INTERVAL_MS * 10);
+  assert.equal(h.closedCalls, 1);
+  assert.deepEqual(h.outcomes, [
+    { kind: 'status', data: { status: 'SUCCESS', ph_id: 5 } }
+  ]);
   assert.equal(h.pendingTimers, 0);
 });
 
-test('the final check after closing still honours a SUCCESS', async () => {
+test('a check after closing that returns SUCCESS does not report closed', async () => {
   // The member finished on the carrier side, then closed the window.
   const h = harness({
     replies: [inProgress, { status: 'SUCCESS', ph_id: 4 }],
     closedAfterMs: 7000
   });
   await h.advance(INTEROP_POLL_INTERVAL_MS * 10);
+  assert.equal(h.closedCalls, 0);
   assert.deepEqual(h.outcomes, [
     { kind: 'status', data: { status: 'SUCCESS', ph_id: 4 } }
   ]);
 });
 
-test('gives up after the time cap with the popup still open', async () => {
-  const h = harness({ replies: [inProgress] });
-  await h.advance(INTEROP_POLL_MAX_MS + INTEROP_POLL_INTERVAL_MS * 5);
-  assert.deepEqual(h.outcomes, [{ kind: 'timeout' }]);
-  assert.equal(h.checks, INTEROP_POLL_MAX_MS / INTEROP_POLL_INTERVAL_MS);
-  assert.equal(h.pendingTimers, 0);
+test('keeps polling for as long as the server keeps the connection open', () => {
+  // The begin request writes IN_PROGRESS with a two-hour lifetime.
+  assert.equal(INTEROP_POLL_MAX_MS, 2 * 60 * 60 * 1000);
 });
+
+for (const closedAfterMs of [undefined, 7000]) {
+  test(`gives up after the time cap (popup ${closedAfterMs ? 'closed' : 'open'})`, async () => {
+    const h = harness({ replies: [inProgress], closedAfterMs });
+    await h.advance(INTEROP_POLL_MAX_MS + INTEROP_POLL_INTERVAL_MS * 5);
+    assert.deepEqual(h.outcomes, [{ kind: 'timeout' }]);
+    assert.equal(h.checks, INTEROP_POLL_MAX_MS / INTEROP_POLL_INTERVAL_MS);
+    assert.equal(h.pendingTimers, 0);
+  });
+}
 
 test('a failed status request stops the poll as an error', async () => {
   const boom = new Error('network');

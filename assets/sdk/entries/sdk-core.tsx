@@ -144,8 +144,8 @@ const normalizeOptions = (opts: SDKInitOptions): SDKInitOptions => {
 
 /**
  * Pull the post-redirect params the Patient Access API flow relies on
- * (see `redirectParams.ts`): an `accessToken` in the URL fragment (the
- * query string form was removed in 0.9.0), which takes precedence over the
+ * (see `redirectParams.ts`): an `accessToken` in the URL fragment (or,
+ * deprecated, in the query string), which takes precedence over the
  * `connectAccessToken` init option, and the `?forceTPAStreamSdkEnd=1`
  * single-page return flag, which shows a "Connected" toast and lands on
  * the carrier picker (see `interopReturn` in SDK.tsx). Both are stripped

@@ -1,20 +1,23 @@
 # Migrating from 0.8.x to 0.9
 
-The 0.9 release removes a few things that were deprecated or unsafe in 0.8.x. If your integration uses none of them, upgrading needs no change on your side. This document lists each removal and what to do about it. Pin the new version when you are ready: `sdk-v-0.9.0.js`.
+The 0.9 release removes a few things that did nothing or were unsafe in 0.8.x, and deprecates one. A page written for 0.8.8 keeps working on 0.9.0 without a code change. This document lists each change and what to do about it. Pin the new version when you are ready: `sdk-v-0.9.0.js`.
 
-## What changed
+## Deprecated
 
-### The `?accessToken=` query-string form is removed
+These still work in 0.9.0 and will be removed in a later version.
 
-In 0.8.8 the SDK started reading a connect access token from the URL fragment (`#accessToken=...`), and kept reading the old query-string form (`?accessToken=...`) for integrations that used it. In 0.9.0 **only the fragment is read**.
+### The `?accessToken=` query-string form
+
+In 0.8.8 the SDK started reading a connect access token from the URL fragment (`#accessToken=...`), and kept reading the old query-string form (`?accessToken=...`) for integrations that used it. In 0.9.0 **both forms still work**, but the query-string form is deprecated and will stop working in a future version. The fragment is the documented form.
 
 A query string is sent to your web server and can appear in its access logs and in `Referer` headers. A fragment is never sent to the server, so it stays out of both.
 
-If a page loads with `?accessToken=...` in its URL, the SDK:
+If a page loads with `?accessToken=...` in its URL, the SDK does what 0.8.8 did:
 
-- does **not** use the token;
-- removes it from the address bar with `history.replaceState`, so it does not linger in the address bar or leak to other requests;
-- logs one `console.warn` telling you to switch to the fragment form.
+- uses the token, in place of the `connectAccessToken` init option (when the fragment also carries a token, the fragment wins);
+- removes every copy of it from the address bar with `history.replaceState`, keeping the other query parameters and the fragment, so it does not linger in the address bar or in the browser history.
+
+New in 0.9.0, it also logs one `console.warn` saying the query form is deprecated and pointing to this guide.
 
 What to do: wherever you build a URL that carries the token, put it after a `#` instead of after a `?`.
 
@@ -24,6 +27,8 @@ after:   https://your-site.example/enroll#accessToken=<token>
 ```
 
 The token that TPAStream's own Patient Access API return flow uses is not affected: `app.tpastream.com` does not put a token on the return URL, and the session continues on the `connectAccessToken` your page passes at init. See [Connect Access Token](./connect-access-token.md) and [Client Usage > Redirect query parameters](./client-usage.md#redirect-query-parameters-patient-access-api).
+
+## What changed
 
 ### `realtimeTimeout`, `maxRetries` and `fixCredentials` are removed
 
@@ -49,13 +54,13 @@ What to do: embed the web SDK in a WebView and forward callbacks to the native a
 
 In 0.9.0 the SDK removes secrets from every HTTP error before your page sees it. This covers the error passed to `handleFormErrors` (and its second argument, `{ response, request, config }`) and the error passed to `doneGetSDK` when the initial bootstrap request fails.
 
-- The request body no longer appears. `config.data` is the string `[redacted]`. For a credential submit, that body held the member's carrier username, password and security answers.
+- The request body's values no longer appear. `config.data` is still a JSON string with the same field names, but every value is `[redacted]` (for example `{"username":"[redacted]","password":"[redacted]",...}`), so `JSON.parse(config.data)` still works. A body that is not a JSON object is the string `[redacted]`. For a credential submit, that body held the member's carrier username, password and security answers.
 - Secret headers and query parameters read `[redacted]`: `X-TPAStream-Token`, `X-Connect-Access-Token`, `X-Tenant-Key`, and any name that contains `auth`, `cookie`, `token`, `secret`, `passw`, `key`, `session`, `credential` or `signature`. Other headers, such as `X-SDK-Version`, keep their values.
 - The status, the URL and the server's response (`response.data.message`) are unchanged.
 
 The redacted error is safe to log or send to an error reporter, including with `JSON.stringify(error)`.
 
-What to do: if your code reads `config.data` (or `error.config.data`) from one of these errors, stop. It now gets `[redacted]`, not the submitted form. Use `response.status` and `response.data.message` to tell what failed. If you need to know which carrier the member was submitting for, record `payer_id` from `donePostCredentials`, and never the credentials. See [`handleFormErrors`](./client-usage.md#handleformerrors).
+What to do: if your code reads values from `config.data` (or `error.config.data`) on one of these errors, stop. It keeps running, but every value now reads `[redacted]`, not what the member submitted. Use `response.status` and `response.data.message` to tell what failed. If you need to know which carrier the member was submitting for, record `payer_id` from `donePostCredentials`, and never the credentials. See [`handleFormErrors`](./client-usage.md#handleformerrors).
 
 ## Callback timing
 
@@ -98,15 +103,14 @@ What to do:
 - If you relied on `doneStep3` firing again after every re-render, for example to refresh your own list, read the fresh data from the next `doneStep3` call. It still comes when the data you are given changes.
 - Do not expect `doneStep4` again when the member only types in the form or opens the terms: it fires on entering the step.
 
-### The popup carrier status check stops
+### The popup carrier status check
 
-A Patient Access API carrier that opens in a popup (the default, without `enablePatientAccessAPISinglePage`) makes the SDK ask the server every 5 seconds whether the member finished. In 0.8.x the check never stopped if the member closed the popup: the button stayed on "connecting" and a second submit started a second check. In 0.9.0 the check:
+A Patient Access API carrier that opens in a popup (the default, without `enablePatientAccessAPISinglePage`) makes the SDK ask the server every 5 seconds whether the member finished. In 0.8.x, if the member closed the popup, the button stayed on "connecting" and a second submit started a second check. In 0.9.0 the check:
 
-- stops when the popup is closed, after one last server check made after the close (the member may have finished just before closing);
-- stops after 10 minutes;
+- stops after two hours, as long as the server keeps an unfinished connection;
 - stops when the widget unmounts, and before a new submit starts another check.
 
-When it stops without an answer, the button works again and a short warning says the window was closed or the carrier did not answer in time. No callback fires for that. If you need to react, let the member try again from the same screen.
+When the popup reads as closed and the server has no answer yet, the button works again and a short warning asks the member to try again if they closed the window before finishing. The check keeps running, because a carrier sign-in page that sends a `Cross-Origin-Opener-Policy` header makes a popup that is still open read as closed. A member who finishes signing in is still connected. When the check gives up after two hours, a short warning says the carrier did not answer in time. No callback fires for either warning.
 
 ## Other changes that need no action
 
@@ -120,5 +124,6 @@ These change what the widget does or what an unusual setup sees. Integrators who
 ## What you do NOT need to do
 
 - You do not need to change `connectAccessToken`, `apiToken` or `sdkToken`.
-- You do not need to change anything if you never put a token on the page URL, never passed the three removed options, never used the React Native hook, never read `config.data` from an error object, and never use `renderChoosePayer`, `renderPayerForm` or `renderEndWidget` with `false`.
+- You do not need to change anything if you never put a token in the page URL's query string, never passed the three removed options, never used the React Native hook, never read values from `config.data` on an error object, and never use `renderChoosePayer`, `renderPayerForm` or `renderEndWidget` with `false`.
+- A page that does put `?accessToken=...` in its URL keeps working in 0.9.0. Move it to the fragment before the query form is removed.
 - You do not need to add anything for the server-sanitized HTML. It needs no init option, header or setting.

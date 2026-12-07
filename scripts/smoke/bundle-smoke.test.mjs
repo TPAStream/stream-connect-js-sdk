@@ -105,6 +105,9 @@ describe('widget in a real browser (demo mode)', () => {
       if (name === 'styled' || name === 'headless') {
         const init = { isDemo: true };
         if (url.searchParams.has('blogs')) init.includePayerBlogs = true;
+        if (url.searchParams.has('initToken')) {
+          init.connectAccessToken = 'init.token';
+        }
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         return res.end(
           page(name === 'styled' ? 'sdk.js' : 'sdk-headless.js', init)
@@ -336,4 +339,91 @@ describe('widget in a real browser (demo mode)', () => {
     assert.equal(params.accept, true);
     assert.deepEqual(params.tenants_accept, [true]);
   });
+
+  // A connect access token on the page address. The query form is
+  // deprecated but must keep working for pages written for 0.8.x: it
+  // beats the init option, as in 0.8.8, and the fragment beats it.
+  const loadWithToken = async (address) => {
+    const ctxPage = await browser.newPage();
+    const errors = [];
+    const warnings = [];
+    const sentTokens = [];
+    ctxPage.on('pageerror', (e) => errors.push(e.message));
+    ctxPage.on('console', (msg) => {
+      if (msg.type() === 'warning') warnings.push(msg.text());
+    });
+    await ctxPage.route('**/sdk-api/**', (route) => {
+      const request = route.request();
+      sentTokens.push(request.headers()['x-connect-access-token'] ?? null);
+      if (new URL(request.url()).pathname.endsWith('/tpastream_sdk')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: INIT })
+        });
+      }
+      return route.fulfill({ status: 404, body: '{}' });
+    });
+    const firstRequest = ctxPage.waitForRequest(
+      (request) => request.url().includes('/sdk-api/'),
+      { timeout: 15000 }
+    );
+    await ctxPage.goto(`${base}${address}`, { waitUntil: 'load' });
+    await firstRequest;
+    // Let the requests that follow the first one go out too.
+    await ctxPage.waitForTimeout(500);
+    const location = await ctxPage.evaluate(
+      () => window.location.pathname + window.location.search + window.location.hash
+    );
+    await ctxPage.close();
+    return { errors, warnings, sentTokens, location };
+  };
+
+  for (const [name, address, token, expected, warned] of [
+    [
+      'the deprecated query form beats the init option',
+      '/styled?initToken=1&accessToken=query.token&keep=a%20b#tab=2',
+      'query.token',
+      '/styled?initToken=1&keep=a+b#tab=2',
+      1
+    ],
+    [
+      'the fragment beats the query form',
+      '/styled?initToken=1&accessToken=query.token#accessToken=fragment.token',
+      'fragment.token',
+      '/styled?initToken=1',
+      1
+    ],
+    [
+      'the fragment alone is used without a warning',
+      '/styled?initToken=1#x=1&accessToken=fragment.token',
+      'fragment.token',
+      '/styled?initToken=1#x=1',
+      0
+    ],
+    [
+      'the init option is used when the address has no token',
+      '/styled?initToken=1',
+      'init.token',
+      '/styled?initToken=1',
+      0
+    ]
+  ]) {
+    it(`sdk.js access token: ${name}`, async (t) => {
+      if (skipReason) return t.skip(skipReason);
+      const state = await loadWithToken(address);
+      assert.deepEqual(state.errors, []);
+      assert.ok(state.sentTokens.length > 0, 'the SDK sent no request');
+      for (const sent of state.sentTokens) assert.equal(sent, token);
+      assert.equal(state.location, expected);
+      const deprecations = state.warnings.filter((w) =>
+        w.includes('"?accessToken=" query-string form')
+      );
+      assert.equal(deprecations.length, warned);
+      for (const warning of deprecations) {
+        assert.match(warning, /deprecated/);
+        assert.match(warning, /migration-0\.8-to-0\.9\.md/);
+      }
+    });
+  }
 });

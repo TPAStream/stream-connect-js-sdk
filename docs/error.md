@@ -141,8 +141,8 @@ Generic transient error from the cred-submit POST. Often a brief
 backend hiccup; user retry usually clears it. Surfaced in the inline
 form error and via `handleFormErrors` so your host page can log. The
 error passed to `handleFormErrors` (and to `doneGetSDK` when the
-initial bootstrap fails) is safe to log: the request body and every
-token header read `[redacted]`. See
+initial bootstrap fails) is safe to log: every value in the request
+body and every token header read `[redacted]`. See
 [`handleFormErrors`](./client-usage.md#handleformerrors).
 
 ### `Connection failed` / `<carrier-specific message>`

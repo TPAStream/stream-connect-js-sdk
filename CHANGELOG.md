@@ -8,21 +8,30 @@ repository in 0.9.0; see
 ## 0.9.0
 
 Read the [0.8 to 0.9 migration guide](./docs/migration-0.8-to-0.9.md)
-before you upgrade. If your page never put a token in its URL, never
-passed the three removed options, never used the React Native hook and
-never read the request body from an error object, you need no code
-change.
+before you upgrade. A page written for 0.8.8 keeps working on 0.9.0
+without a code change. If your page never put a token in its URL's
+query string, never passed the three removed options, never used the
+React Native hook and never read the submitted values from an error
+object, nothing changes for you.
+
+### Deprecated
+
+These still work in 0.9.0 and will be removed in a later version.
+
+* **The `?accessToken=...` query-string form of the connect access
+  token.** A page that loads with `?accessToken=...` in its query
+  string still uses that token, exactly as 0.8.8 did: it takes
+  precedence over the `connectAccessToken` init option, and the SDK
+  removes it from the address bar with `history.replaceState`, keeping
+  the other query parameters and the fragment. The SDK now also logs
+  one console warning. Put the token after a `#` instead:
+  `https://your-site.example/enroll#accessToken=...`. A query string
+  reaches your web server's logs and `Referer` headers; a fragment
+  does not. The fragment form has worked since 0.8.8, and when both
+  are present the fragment wins.
 
 ### Breaking changes
 
-* **The connect access token is read only from the URL fragment.** A
-  page that loads with `?accessToken=...` in its query string no longer
-  uses that token. The SDK removes it from the address bar with
-  `history.replaceState` and logs one console warning. Put the token
-  after a `#` instead: `https://your-site.example/enroll#accessToken=...`.
-  A query string reaches your web server's logs and `Referer`
-  headers; a fragment does not. The fragment form has worked since
-  0.8.8.
 * **The init options `realtimeTimeout`, `maxRetries` and
   `fixCredentials` are removed.** They have done nothing since 0.8.0.
   An old init object that still passes them keeps working, because the
@@ -36,8 +45,11 @@ change.
 * **Error objects carry a redacted request config.** The error passed
   to `handleFormErrors` (and its second argument), and the error passed
   to `doneGetSDK` when the first request fails, no longer expose the
-  request body or secret headers. `config.data` reads `[redacted]`, so
-  a failed credential submit no longer hands your code the member's
+  request body's values or secret headers. `config.data` is still a
+  JSON string with the same field names, but every value reads
+  `[redacted]` (a body that is not a JSON object is the string
+  `[redacted]`), so `JSON.parse(config.data)` keeps working and a
+  failed credential submit no longer hands your code the member's
   username, password or security answers. The headers
   `X-TPAStream-Token`, `X-Connect-Access-Token`, `X-Tenant-Key` and
   `X-Set-Connect-Access-Token`, and any header or query parameter whose
@@ -95,12 +107,16 @@ change.
   fired twice for a Patient Access API popup carrier with
   `realTimeVerification: false`.
 * The status check for a Patient Access API carrier that opens in a
-  popup now stops when the member closes the popup (after one last
-  server check), after 10 minutes, when the widget unmounts, and
-  before a second submit starts a new check. Before, it asked the
-  server every 5 seconds forever and the button stayed on
-  "connecting". When it stops without an answer the button works again
-  and a short warning explains that the window was closed or the
+  popup now stops after two hours (as long as the server keeps an
+  unfinished connection), when the widget unmounts, and before a second
+  submit starts a new check. Before, the button stayed on "connecting"
+  and a second submit started a second check. When the popup reads as
+  closed, the button works again and a short warning asks the member
+  to try again if they closed the window early, but the check keeps
+  running: a carrier sign-in page that sends a
+  `Cross-Origin-Opener-Policy` header makes an open popup read as
+  closed, and a member who finishes signing in is still connected.
+  When the check gives up after two hours, a short warning says the
   carrier did not answer in time.
 
 ### Packaging
@@ -116,9 +132,9 @@ change.
 * The package declares the MIT licence, includes the `LICENSE` file,
   and ships the third-party notices (`sdk.js.LICENSE.txt` and
   `sdk-headless.js.LICENSE.txt`).
-* The bundles are smaller. `sdk.js` is 496,488 bytes (about 143 KB
+* The bundles are smaller. `sdk.js` is 496,689 bytes (about 143 KB
   gzipped), down from 595,569 bytes in 0.8.8 (about 178 KB gzipped).
-  `sdk-headless.js` is 468,998 bytes (about 136 KB gzipped), down from
+  `sdk-headless.js` is 469,198 bytes (about 136 KB gzipped), down from
   568,078 bytes (about 171 KB gzipped).
 * The runtime version string comes from `package.json`, so the bundle
   header, the console line and the `X-SDK-Version` header always match

@@ -5,10 +5,11 @@
 /** How often to ask the server whether the carrier connection finished. */
 export const INTEROP_POLL_INTERVAL_MS = 5000;
 
-/** Give up after this long, even if the popup is still open. A member
- * who walked away from the carrier sign-in should get a usable button
- * back instead of a spinner that never ends. */
-export const INTEROP_POLL_MAX_MS = 10 * 60 * 1000;
+/** Give up after this long. It matches the two hours the server keeps
+ * an unfinished connection open (the IN_PROGRESS status the begin
+ * request writes), so the poll never stops while the member could
+ * still finish. */
+export const INTEROP_POLL_MAX_MS = 2 * 60 * 60 * 1000;
 
 export interface InteropStatus {
   status: string;
@@ -21,18 +22,22 @@ export type InteropPollOutcome =
   | { kind: 'status'; data: InteropStatus }
   /** The status request itself failed. */
   | { kind: 'error'; error: unknown }
-  /** The popup was closed, and a check made after it closed still
-   * said IN_PROGRESS. */
-  | { kind: 'closed' }
   /** INTEROP_POLL_MAX_MS passed with the server still IN_PROGRESS. */
   | { kind: 'timeout' };
 
 export interface InteropPollOptions {
   check: () => Promise<InteropStatus>;
-  /** True once the member has closed the carrier popup. */
+  /** True once the popup reads as closed. */
   isClosed: () => boolean;
   /** Called exactly once, unless the poll is stopped first. */
   onDone: (outcome: InteropPollOutcome) => void;
+  /** Called at most once: the popup read as closed and a check made
+   * after that still said IN_PROGRESS. The poll keeps going, because
+   * `closed` can read true while the member is still signing in: a
+   * carrier page that sends a Cross-Origin-Opener-Policy header cuts
+   * the popup off from this page, and the browser then reports it as
+   * closed. */
+  onClosed?: () => void;
   intervalMs?: number;
   maxMs?: number;
   now?: () => number;
@@ -41,7 +46,7 @@ export interface InteropPollOptions {
 }
 
 /** Start polling. Returns a stop function; after it is called, no
- * further checks start and `onDone` is never called. Checks never
+ * further checks start and neither callback is called. Checks never
  * overlap: the next one is scheduled only after the previous answer. */
 export const startInteropPoll = (opts: InteropPollOptions): (() => void) => {
   const intervalMs = opts.intervalMs ?? INTEROP_POLL_INTERVAL_MS;
@@ -56,6 +61,7 @@ export const startInteropPoll = (opts: InteropPollOptions): (() => void) => {
 
   const startedAt = now();
   let stopped = false;
+  let closedReported = false;
   let timer: unknown = null;
 
   const finish = (outcome: InteropPollOutcome) => {
@@ -67,9 +73,9 @@ export const startInteropPoll = (opts: InteropPollOptions): (() => void) => {
   const tick = () => {
     timer = null;
     if (stopped) return;
-    // Read `closed` BEFORE asking the server, so the check below is
-    // the final one made after the popup closed. The member may have
-    // finished on the carrier side right before closing the window.
+    // Read `closed` BEFORE asking the server, so a member who finished
+    // on the carrier side right before closing the window gets their
+    // SUCCESS, not the closed notice.
     const closedBeforeCheck = opts.isClosed();
     opts
       .check()
@@ -77,13 +83,17 @@ export const startInteropPoll = (opts: InteropPollOptions): (() => void) => {
         if (stopped) return;
         if (data.status !== 'IN_PROGRESS') {
           finish({ kind: 'status', data });
-        } else if (closedBeforeCheck) {
-          finish({ kind: 'closed' });
-        } else if (now() - startedAt >= maxMs) {
-          finish({ kind: 'timeout' });
-        } else {
-          timer = setTimer(tick, intervalMs);
+          return;
         }
+        if (now() - startedAt >= maxMs) {
+          finish({ kind: 'timeout' });
+          return;
+        }
+        if (closedBeforeCheck && !closedReported) {
+          closedReported = true;
+          opts.onClosed?.();
+        }
+        if (!stopped) timer = setTimer(tick, intervalMs);
       })
       .catch((error: unknown) => finish({ kind: 'error', error }));
   };

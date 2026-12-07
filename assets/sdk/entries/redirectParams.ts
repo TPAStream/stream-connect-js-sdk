@@ -2,17 +2,18 @@
  * Read, and remove from the address bar, the parameters a Patient Access
  * API return can put on the host page's URL:
  *
- *  - `accessToken`: a connect access token, read only from the URL
- *    fragment (`#accessToken=…`). A fragment is never sent to the host's
- *    web server, so it stays out of the host's access logs. The query
- *    string form (`?accessToken=…`) was removed in 0.9.0: it is not
- *    used, it is stripped from the address bar, and one console warning
- *    tells the integrator to switch to the fragment.
+ *  - `accessToken`: a connect access token, in the URL fragment
+ *    (`#accessToken=...`) or, deprecated, in the query string
+ *    (`?accessToken=...`). A fragment is never sent to the host's web
+ *    server, so it stays out of the host's access logs; a query string
+ *    is not. The fragment wins when both are present. The query form
+ *    is read exactly as 0.8.8 read it (the first value), and one
+ *    console warning asks the integrator to move to the fragment.
  *  - `?forceTPAStreamSdkEnd=1`: set on the return address the SDK builds
  *    in setStep4 when `enablePatientAccessAPISinglePage` is on. It flags
  *    the single-page OAuth return.
  *
- * Every copy of `accessToken` is removed, whether or not it is read, and
+ * Every copy of `accessToken` is removed, whether or not it is used, and
  * the rest of the query string and fragment is kept as it was. The URL is
  * rewritten with history.replaceState, not pushState, so the back button
  * cannot return to the token-bearing URL.
@@ -25,7 +26,7 @@ export interface RedirectLocation {
 }
 
 export const QUERY_TOKEN_WARNING =
-  '[stream-connect-sdk] The "?accessToken=" query-string form of the connect access token was removed in 0.9.0 and is ignored. The SDK has removed it from the address bar. Pass the token in the URL fragment instead ("#accessToken=..."). See https://developers.tpastream.com (connect access token guide).';
+  '[stream-connect-sdk] The "?accessToken=" query-string form of the connect access token is deprecated. It still works in this version but will stop working in a future version. Pass the token in the URL fragment instead ("#accessToken=..."): a query string reaches your web server\'s logs, a fragment does not. See https://github.com/TPAStream/stream-connect-js-sdk/blob/master/docs/migration-0.8-to-0.9.md';
 
 export interface RedirectWindow {
   location: RedirectLocation;
@@ -80,12 +81,12 @@ const takeFragmentToken = (
 
 export const consumeRedirectParams = (win: RedirectWindow): RedirectParams => {
   const search = new URLSearchParams(win.location.search);
+  const queryToken = search.get('accessToken');
   const shouldForceEnd = !!search.get('forceTPAStreamSdkEnd');
   const fragment = takeFragmentToken(win.location.hash);
 
   let mutated = fragment.hash !== win.location.hash;
   if (search.has('accessToken')) {
-    // Never used: a query string reaches server logs and Referer headers.
     console.warn(QUERY_TOKEN_WARNING);
     search.delete('accessToken');
     mutated = true;
@@ -104,7 +105,7 @@ export const consumeRedirectParams = (win: RedirectWindow): RedirectParams => {
   }
 
   return {
-    accessToken: fragment.token || null,
+    accessToken: fragment.token || queryToken || null,
     shouldForceEnd
   };
 };
