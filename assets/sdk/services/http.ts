@@ -1,4 +1,8 @@
+import { usedQueryToken } from '../entries/redirectParams.ts';
 import type { SDKInitOptions } from '../types-init';
+
+/** Appended to X-SDK-Version when the token came from the query string. */
+export const QUERY_TOKEN_VERSION_SUFFIX = '+query-token';
 
 /**
  * The SDK's HTTP client: a small wrapper around the browser's `fetch`.
@@ -762,7 +766,11 @@ export const createSdkHttpClient = (options: SdkHttpClientOptions = {}) => {
       defaults.baseURL = baseURL;
       defaults.headers = {
         'X-TPAStream-Token': apiToken || '',
-        'X-SDK-Version': version,
+        // Build metadata marks a page that passed its connect access
+        // token in the deprecated query string. Same header, no token.
+        'X-SDK-Version': usedQueryToken()
+          ? `${version}${QUERY_TOKEN_VERSION_SUFFIX}`
+          : version,
         ...(sdkStateId && { 'X-SDK-State-Id': sdkStateId }),
         'X-Is-Demo': isDemo ? '1' : '0',
         ...(connectAccessToken && {

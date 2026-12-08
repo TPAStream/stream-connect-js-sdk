@@ -11,7 +11,7 @@ Mount the SDK by calling `StreamConnect({...})` with your config. The minimum yo
 ### Via CDN (vanilla HTML, server-rendered, Backbone, jQuery)
 
 ```html
-<script src="https://app.tpastream.com/static/js/sdk-v-0.9.0.js"></script>
+<script src="https://app.tpastream.com/static/js/sdk-v-0.9.1.js"></script>
 <div id="sdk-hook"></div>
 <script>
   window.StreamConnect({
@@ -29,7 +29,8 @@ Mount the SDK by calling `StreamConnect({...})` with your config. The minimum yo
 
 These CDN forms are supported:
 
-* `sdk-v-0.9.0.js` (current, pinned)
+* `sdk-v-0.9.1.js` (current, pinned)
+* `sdk-v-0.9.0.js` (0.9.0, pinned)
 * `sdk-v-0.8.8.js` (last 0.8.x, pinned)
 * `sdk-v-0.8.7.js` (0.8.7, pinned)
 * `sdk-v-0.8.6.js` (0.8.6, pinned)
