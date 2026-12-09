@@ -19,6 +19,8 @@ If a page loads with `?accessToken=...` in its URL, the SDK does what 0.8.8 did:
 
 New in 0.9.0, it also logs one `console.warn` saying the query form is deprecated and pointing to this guide.
 
+From 0.9.1, the SDK also reports use of the deprecated form through its version header: when it took the token from the query string, `X-SDK-Version` is sent as `0.9.1+query-token` instead of `0.9.1`. The marker is a fixed word. It carries no token and no personal data, and a page that uses the fragment form is not marked.
+
 What to do: wherever you build a URL that carries the token, put it after a `#` instead of after a `?`.
 
 ```

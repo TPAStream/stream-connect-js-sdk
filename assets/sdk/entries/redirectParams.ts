@@ -38,6 +38,16 @@ export interface RedirectParams {
   shouldForceEnd: boolean;
 }
 
+// True when the access token this page load uses was taken from the
+// deprecated query string (the fragment had none). The HTTP client reads
+// it to mark its X-SDK-Version header, so TPA Stream can count pages
+// still on the deprecated form. It holds a yes or no, never the token.
+// Reset on every call to consumeRedirectParams, so it follows the page
+// load that last consumed the URL.
+let tokenTakenFromQuery = false;
+
+export const usedQueryToken = (): boolean => tokenTakenFromQuery;
+
 // The token as one `&`-separated pair anywhere in the fragment: right
 // after the `#`, after a `?` (a hash-routed page such as `#/enroll?x=1`),
 // or after an `&`. The separator before it is kept in group 1.
@@ -103,6 +113,8 @@ export const consumeRedirectParams = (win: RedirectWindow): RedirectParams => {
       win.location.pathname + (qs ? `?${qs}` : '') + fragment.hash
     );
   }
+
+  tokenTakenFromQuery = !fragment.token && !!queryToken;
 
   return {
     accessToken: fragment.token || queryToken || null,

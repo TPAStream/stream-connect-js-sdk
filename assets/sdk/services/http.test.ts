@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
+import { consumeRedirectParams } from '../entries/redirectParams.ts';
 import {
   EXPIRED_TOKEN_EVENT,
   type SdkHttpConfigureArgs,
@@ -89,7 +90,22 @@ beforeEach(() => {
 });
 afterEach(() => {
   console.warn = originalWarn;
+  // The query-token marker is module state; start every test from none.
+  consumeRedirectParams(fakeWindow('/'));
 });
+
+// A fake window for consumeRedirectParams: only the URL parts it reads.
+const fakeWindow = (url: string) => {
+  const parsed = new URL(url, 'https://customer.example');
+  return {
+    location: {
+      pathname: parsed.pathname,
+      search: parsed.search,
+      hash: parsed.hash
+    },
+    history: { replaceState: () => {} }
+  };
+};
 
 // --- 1. Default headers and the per-request page path ------------------
 
@@ -125,6 +141,47 @@ test('omits the optional headers when their inputs are absent', async () => {
     'X-Is-Demo': '1',
     'X-SDK-Page-Path': '/portal/benefits'
   });
+});
+
+/** The X-SDK-Version a client sends after the page URL is consumed. */
+const versionHeaderFor = async (url: string): Promise<string | undefined> => {
+  consumeRedirectParams(fakeWindow(url));
+  const { client, calls } = makeClient([json(200, {})]);
+  await client.get('x');
+  return calls[0]?.headers['X-SDK-Version'];
+};
+
+test('marks X-SDK-Version when the token came from the query string', async () => {
+  assert.equal(
+    await versionHeaderFor('/p?accessToken=tok'),
+    '0.8.7+query-token'
+  );
+  assert.equal(warnings.length, 1);
+});
+
+test('leaves X-SDK-Version plain for a fragment token', async () => {
+  assert.equal(await versionHeaderFor('/p#accessToken=tok'), '0.8.7');
+});
+
+test('leaves X-SDK-Version plain when fragment and query both carry a token', async () => {
+  assert.equal(
+    await versionHeaderFor('/p?accessToken=old#accessToken=new'),
+    '0.8.7'
+  );
+});
+
+test('leaves X-SDK-Version plain for an init option only, or no token', async () => {
+  // baseArgs passes connectAccessToken as the init option.
+  assert.equal(await versionHeaderFor('/p?step=1'), '0.8.7');
+  assert.equal(await versionHeaderFor('/p?accessToken=#tab=2'), '0.8.7');
+});
+
+test('the marker never carries the token value', async () => {
+  const { client, calls } = makeClient([json(200, {})]);
+  consumeRedirectParams(fakeWindow('/p?accessToken=secret-value'));
+  client.configure({ ...baseArgs, connectAccessToken: undefined });
+  await client.get('x');
+  assert.ok(!JSON.stringify(calls[0]?.headers).includes('secret-value'));
 });
 
 test('reads the page path on every request, and skips it when unknown', async () => {

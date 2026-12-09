@@ -4,6 +4,10 @@
 
 ## Version
 
+### 0.9.1
+
+A page that still passes the connect access token in the deprecated `?accessToken=` query string now sends `X-SDK-Version` with a `+query-token` suffix (for example `0.9.1+query-token`), so TPA Stream can count those pages. The marker carries no token and no personal data; pages on the fragment form are unchanged.
+
 ### 0.9.0
 
 Security and packaging release with a few breaking removals. A page written for 0.8.8 keeps working without a code change. The `?accessToken=` query form of the connect access token is deprecated: it still works in 0.9.0, as in 0.8.8, logs one console warning, and will be removed in a later version; use the URL fragment (`#accessToken=...`). The init options `realtimeTimeout`, `maxRetries` and `fixCredentials` and the React Native hook are removed. Errors passed to callbacks carry a redacted request config, so a failed credential submit no longer exposes the member's password or your tokens. Carrier help articles and the Terms of Use are shown from HTML the TPA Stream server sanitizes, so the SDK no longer bundles DOMPurify or a Markdown renderer. The package has zero runtime dependencies, ships TypeScript types, and `sdk.js` is about 100 KB smaller. Headless `doneStep3`, `doneStep4` and `doneEasyEnroll` now fire once per step. Read the [0.8 to 0.9 migration guide](docs/migration-0.8-to-0.9.md).

@@ -5,6 +5,27 @@ React Native hook (`stream-connect-sdk-hook`) was removed from this
 repository in 0.9.0; see
 [Migrating from 0.8 to 0.9](./docs/migration-0.8-to-0.9.md).
 
+## 0.9.1
+
+A page that passes the connect access token in the deprecated
+`?accessToken=...` query string now says so in the SDK's version header,
+so TPA Stream can see which integrations still need to move to the
+fragment form (`#accessToken=...`) before the query form is removed.
+Nothing changes for your page.
+
+* **What is sent.** On a page load where the SDK took the token from the
+  query string, the existing `X-SDK-Version` header carries a suffix:
+  `0.9.1+query-token` instead of `0.9.1`. It is the same header on the
+  same requests. There is no new header and no new request.
+* **What is not sent.** The marker is a fixed word. It carries no token
+  and no personal data. A page that uses the fragment form, the
+  `connectAccessToken` init option or no token sends the plain version,
+  and so does a page whose URL has a token in both the fragment and the
+  query string, because the fragment is the one the SDK uses.
+* **Who is affected.** Only pages that still use the deprecated query
+  form. To stop sending the marker, put the token after a `#`. See
+  [Migrating from 0.8 to 0.9](./docs/migration-0.8-to-0.9.md).
+
 ## 0.9.0
 
 Read the [0.8 to 0.9 migration guide](./docs/migration-0.8-to-0.9.md)
